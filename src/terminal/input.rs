@@ -209,13 +209,11 @@ pub fn handle_key_event(key_event: &KeyEvent) -> ControlAction {
             }
         }
         KeyCode::Char('K') | KeyCode::Char('k') => ControlAction::CycleDiffusionKernel,
-        KeyCode::Char(';') | KeyCode::Char(':') => {
-            if key_event.modifiers.contains(KeyModifiers::SHIFT) {
-                ControlAction::AdjustDiffusionSigma(-0.1)
-            } else {
-                ControlAction::AdjustDiffusionSigma(0.1)
-            }
+        // Terminals can send Shift+; as a literal ':' without the Shift flag.
+        KeyCode::Char(';') if !key_event.modifiers.contains(KeyModifiers::SHIFT) => {
+            ControlAction::AdjustDiffusionSigma(0.1)
         }
+        KeyCode::Char(';' | ':') => ControlAction::AdjustDiffusionSigma(-0.1),
         KeyCode::Char('L') | KeyCode::Char('l') => {
             if key_event.modifiers.contains(KeyModifiers::SHIFT) {
                 ControlAction::AdjustAttractorStrength(-0.5)
@@ -428,6 +426,25 @@ mod tests {
         assert_eq!(charset_name(&Charset::HalfBlock), "HalfBlock");
         assert_eq!(charset_name(&Charset::Ascii), "ASCII");
         assert_eq!(charset_name(&Charset::Braille), "Braille");
+    }
+
+    #[test]
+    fn diffusion_sigma_keys_follow_direction_with_or_without_shift_metadata() {
+        use crossterm::event::KeyModifiers;
+
+        for (key, modifiers, delta) in [
+            (';', KeyModifiers::NONE, 0.1),
+            (':', KeyModifiers::NONE, -0.1),
+            (';', KeyModifiers::SHIFT, -0.1),
+            (':', KeyModifiers::SHIFT, -0.1),
+        ] {
+            let event = KeyEvent::new(KeyCode::Char(key), modifiers);
+            assert_eq!(
+                handle_key_event(&event),
+                ControlAction::AdjustDiffusionSigma(delta),
+                "{event:?}"
+            );
+        }
     }
 
     #[test]
