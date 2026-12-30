@@ -9,18 +9,53 @@ const HOLD_SECONDS: f32 = 1.5;
 // the ring closes into a bright core about ten cells in radius.
 const RAMP_START: f32 = 36.0;
 const RAMP_END: f32 = 18.0;
+const BURST_RISE: f32 = 0.2;
+const BURST_COOL: f32 = 1.0;
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RingShift {
     held: f32,
     lost: f32,
     smallest_radius: Option<f32>,
+    burst_elapsed: f32,
     pub(crate) hue: f32,
 }
 
 impl RingShift {
+    /// The last few cells of contraction turn the core pastel. Leave some
+    /// color until the jets actually separate, even if the core lingers.
+    pub(crate) fn white_mix(&self) -> f32 {
+        if self.burst_elapsed >= BURST_RISE {
+            return 1.0 - smoothstep((self.burst_elapsed - BURST_RISE) / BURST_COOL);
+        }
+        let radius = self.smallest_radius.unwrap_or(RAMP_START);
+        let core = 0.45 * smoothstep((14.0 - radius) / 4.0);
+        core + (1.0 - core) * smoothstep(self.burst_elapsed / BURST_RISE)
+    }
+
+    fn advance_burst(&mut self, dt: f32) {
+        self.burst_elapsed += dt;
+        // At peak white, all hues look the same. Change back to the base
+        // palette here so the jets can cool without reversing the hue wheel.
+        if self.burst_elapsed >= BURST_RISE {
+            self.hue = 0.0;
+        }
+        if self.burst_elapsed >= BURST_RISE + BURST_COOL {
+            *self = Self::default();
+        }
+    }
+
     /// Advance once per simulation step, including steps between exported frames.
     pub(crate) fn update(&mut self, trail: &TrailMap, mut dt: f32) {
+        if self.burst_elapsed > 0.0 {
+            self.advance_burst(dt);
+            return;
+        }
         let Some(ring) = Ring::measure(trail) else {
             *self = Self::default();
             return;
@@ -44,7 +79,10 @@ impl RingShift {
         // first clear expansion of the core marks dispersal.
         let smallest = self.smallest_radius.get_or_insert(ring.radius);
         *smallest = smallest.min(ring.radius);
-        let dispersing = *smallest <= RAMP_END && ring.radius > *smallest + 2.5;
+        if *smallest <= RAMP_END && ring.radius > *smallest + 2.5 {
+            self.advance_burst(dt);
+            return;
+        }
 
         // A large loop can break up before reaching the core. Allow temporary
         // gaps and distortion, especially as it flattens against a wall.
@@ -53,13 +91,12 @@ impl RingShift {
         } else {
             self.lost = 0.0;
         }
-        if dispersing || self.lost >= 0.75 {
+        if self.lost >= 0.75 {
             *self = Self::default();
             return;
         }
 
-        let t = ((RAMP_START - *smallest) / (RAMP_START - RAMP_END)).clamp(0.0, 1.0);
-        let ease = t * t * (3.0 - 2.0 * t);
+        let ease = smoothstep((RAMP_START - *smallest) / (RAMP_START - RAMP_END));
         let medium = PaletteShiftSpeed::Medium.degrees_per_second();
         let fast = PaletteShiftSpeed::Fast.degrees_per_second();
         self.hue = (self.hue + (medium + (fast - medium) * ease) * dt) % 360.0;
@@ -182,7 +219,27 @@ mod tests {
             let before = shift.hue;
             shift.update(&core, dt);
             assert!((shift.hue - before - 45.0 * dt).abs() < 0.001);
+            let core_mix = shift.white_mix();
+            assert!((0.0..0.5).contains(&core_mix));
+            let last_hue = shift.hue;
             shift.update(&expanding, dt);
+            assert_eq!(
+                shift.hue, last_hue,
+                "keep the final hue as the burst begins"
+            );
+            assert!(shift.white_mix() > core_mix);
+            for _ in 1..(BURST_RISE / dt).round() as usize {
+                shift.update(&expanding, dt);
+            }
+            assert!(shift.white_mix() > 0.999);
+            assert_eq!(shift.hue, 0.0);
+            let mut previous = shift.white_mix();
+            for _ in 0..=(BURST_COOL / dt).round() as usize {
+                shift.update(&expanding, dt);
+                assert!(shift.white_mix() <= previous);
+                previous = shift.white_mix();
+            }
+            assert_eq!(shift.white_mix(), 0.0);
             assert_eq!(shift.hue, 0.0);
         }
     }

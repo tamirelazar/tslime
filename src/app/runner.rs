@@ -1758,11 +1758,12 @@ pub fn run_simulation(
             manual_hue %= 360.0;
         }
 
-        let hue_offset = runtime_state
+        let (hue_offset, white_mix) = runtime_state
             .ring_shift
             .as_ref()
-            .map_or(manual_hue, |s| s.hue);
+            .map_or((manual_hue, 0.0), |s| (s.hue, s.white_mix()));
         renderer.set_hue_shift(hue_offset);
+        renderer.set_trail_whitening(white_mix);
 
         // Build preset comparison overlay (Shift+1-7 keys)
         let preset_comparison_lines: Option<RenderedOverlay> = if runtime_state

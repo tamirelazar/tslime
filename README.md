@@ -200,8 +200,9 @@ the preset and can be cycled at runtime. Preset parameters are defined in
 
 Press `5` or run `tslime --preset bigbang` to watch the trails gather into a single ring.
 The Warm palette holds for 1.5 simulation seconds after the ring forms, then shifts
-at 15°/s and accelerates to 45°/s as the ring closes. The burst restores the
-starting colors. Press `o` to take manual control or use `--palette-shift 0`
+at 15°/s and accelerates to 45°/s as the ring closes. The core brightens to
+white as it bursts, then the trails cool back to Warm over one simulation
+second. Press `o` to take manual control or use `--palette-shift 0`
 to keep the colors fixed.
 
 ## Experimental Features 

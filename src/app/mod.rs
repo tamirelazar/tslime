@@ -1020,14 +1020,16 @@ pub fn print_mode(
 }
 
 /// Track the whole contraction even when output frames are far apart.
-fn advance_export(sim: &mut Simulation, steps: usize, shift: &mut Option<RingShift>) -> f32 {
+fn advance_export(sim: &mut Simulation, steps: usize, shift: &mut Option<RingShift>) -> (f32, f32) {
     for _ in 0..steps {
         sim.update(1.0);
         if let Some(shift) = shift {
             shift.update(sim.trail_map(), REFERENCE_TIME_STEP);
         }
     }
-    shift.as_ref().map_or(0.0, |s| s.hue)
+    shift
+        .as_ref()
+        .map_or((0.0, 0.0), |s| (s.hue, s.white_mix()))
 }
 
 /// Executes the "Capture Frames" mode.
@@ -1089,7 +1091,7 @@ pub fn capture_frames_mode(
 
     let mut shift = render.ring_shift.then(RingShift::default);
     for frame_idx in 0..args.frame_count {
-        let hue = advance_export(sim, args.frame_skip, &mut shift);
+        let (hue, white_mix) = advance_export(sim, args.frame_skip, &mut shift);
 
         let sim_width = sim.width();
         let sim_height = sim.height();
@@ -1180,6 +1182,7 @@ pub fn capture_frames_mode(
             temporal_accent,
             args.resolved_color_aa(&charset),
         );
+        buffer.whiten_trails(white_mix);
 
         if args.grid {
             let grid_style = args.grid_style.parse().unwrap_or(GridStyle::Cross);
@@ -1334,7 +1337,7 @@ pub fn export_gif_mode(
 
     let mut shift = render.ring_shift.then(RingShift::default);
     for frame_idx in 0..args.export_frames {
-        let hue = advance_export(sim, frame_skip, &mut shift);
+        let (hue, white_mix) = advance_export(sim, frame_skip, &mut shift);
 
         let sim_width = sim.width();
         let sim_height = sim.height();
@@ -1390,7 +1393,7 @@ pub fn export_gif_mode(
             None
         };
 
-        let buffer = FrameBuffer::from_downsampled(
+        let mut buffer = FrameBuffer::from_downsampled(
             downsampled_frame.cells(),
             term_width,
             term_height,
@@ -1425,6 +1428,7 @@ pub fn export_gif_mode(
             temporal_accent,
             args.resolved_color_aa(&charset),
         );
+        buffer.whiten_trails(white_mix);
 
         let pixels = buffer.get_rgb_pixels();
         gif_exporter.add_frame_rgb(&pixels);
@@ -1517,7 +1521,7 @@ pub fn export_webm_mode(
 
     let mut shift = render.ring_shift.then(RingShift::default);
     for frame_idx in 0..args.export_frames {
-        let hue = advance_export(sim, frame_skip, &mut shift);
+        let (hue, white_mix) = advance_export(sim, frame_skip, &mut shift);
 
         let sim_width = sim.width();
         let sim_height = sim.height();
@@ -1573,7 +1577,7 @@ pub fn export_webm_mode(
             None
         };
 
-        let buffer = FrameBuffer::from_downsampled(
+        let mut buffer = FrameBuffer::from_downsampled(
             downsampled_frame.cells(),
             term_width,
             term_height,
@@ -1608,6 +1612,7 @@ pub fn export_webm_mode(
             temporal_accent,
             args.resolved_color_aa(&Charset::Ascii),
         );
+        buffer.whiten_trails(white_mix);
 
         let pixels = buffer.get_rgb_pixels();
         webm_exporter
