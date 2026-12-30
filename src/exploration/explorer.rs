@@ -405,6 +405,7 @@ impl ExplorationParams {
             InitMode::Random => "InitMode::Random",
             InitMode::CentralBurst => "InitMode::CentralBurst",
             InitMode::Circle => "InitMode::Circle",
+            InitMode::Annulus => "InitMode::Annulus",
             InitMode::Gradient => "InitMode::Gradient",
             InitMode::WaveFront => "InitMode::WaveFront",
             InitMode::Spiral => "InitMode::Spiral",

@@ -338,6 +338,7 @@ impl FromStr for InitMode {
             "random" => Ok(InitMode::Random),
             "central" => Ok(InitMode::CentralBurst),
             "circle" => Ok(InitMode::Circle),
+            "annulus" => Ok(InitMode::Annulus),
             "gradient" => Ok(InitMode::Gradient),
             "wave" => Ok(InitMode::WaveFront),
             "spiral" => Ok(InitMode::Spiral),
@@ -346,7 +347,7 @@ impl FromStr for InitMode {
             "food" => Ok(InitMode::Food),
             "foodconst" | "logo" | "logohold" => Ok(InitMode::FoodConstellation),
             _ => Err(format!(
-                "Invalid init mode: {}. Must be one of: random, central, circle, gradient, wave, spiral, clusters, petri, food, foodconst",
+                "Invalid init mode: {}. Must be one of: random, central, circle, annulus, gradient, wave, spiral, clusters, petri, food, foodconst",
                 s
             )),
         }
@@ -1010,7 +1011,7 @@ pub struct Args {
     #[arg(
         long = "init",
         value_name = "MODE",
-        help = "Initialization mode (random, central, circle, gradient, wave, spiral, clusters, petri, food)"
+        help = "Initialization mode (random, central, circle, annulus, gradient, wave, spiral, clusters, petri, food)"
     )]
     /// Agent initialization pattern.
     pub init: Option<InitMode>,

@@ -94,6 +94,7 @@ pub fn print_parameter_explanations() {
     println!("    • random: Scattered throughout canvas");
     println!("    • central: Burst from center point");
     println!("    • circle: Ring around center");
+    println!("    • annulus: Scatter agents in a broad circular band");
     println!("    • gradient: Linear gradient distribution");
     println!("    • wave: Wave front from edge");
     println!("    • spiral: Spiral distribution");

@@ -1438,6 +1438,40 @@ mod tests {
     }
 
     #[test]
+    fn bigbang_uses_an_unpinned_annulus_and_honors_explicit_overrides() {
+        let default = resolve(&["--preset", "bigbang"]);
+        assert_eq!(default.seed, None);
+        assert_eq!(default.sim.preferred_init_mode, Some(InitMode::Annulus));
+        assert_eq!(
+            default.sim,
+            ProfileOverrides {
+                preset: Some(Preset::BigBang),
+                ..Default::default()
+            }
+            .resolve()
+            .unwrap()
+            .sim
+        );
+        let custom = resolve(&[
+            "--preset",
+            "bigbang",
+            "--seed",
+            "42",
+            "--init",
+            "food",
+            "--population",
+            "20000",
+            "--step-size",
+            "1.2",
+        ]);
+        assert_eq!(custom.seed, Some(42));
+        assert_eq!(custom.sim.preferred_init_mode, Some(InitMode::Food));
+        assert_eq!(custom.sim.total_population(), 20_000);
+        assert_eq!(custom.sim.step_size, 1.2);
+        assert_eq!(custom.sim.species_configs[0].step_size, 1.2);
+    }
+
+    #[test]
     fn bigbang_keeps_its_diffusion_at_high_fps() {
         let normal = resolve(&["--preset", "bigbang"]);
         let fast = resolve(&["--preset", "bigbang", "--fps", "60"]);

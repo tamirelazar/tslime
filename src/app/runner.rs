@@ -2026,6 +2026,7 @@ pub fn run_simulation(
                     InitMode::Random => "Random",
                     InitMode::CentralBurst => "Central",
                     InitMode::Circle => "Circle",
+                    InitMode::Annulus => "Annulus",
                     InitMode::Gradient => "Gradient",
                     InitMode::WaveFront => "Wave",
                     InitMode::Spiral => "Spiral",

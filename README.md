@@ -198,33 +198,22 @@ forge, wane, gossamer, codex, tide, trademark, and bigbang. Palettes and charact
 the preset and can be cycled at runtime. Preset parameters are defined in
 `src/simulation/config.rs` and `src/preset_sim_defaults.rs`. Please note that a lot of them are WIP that is seeking feedback (from you!). Other than the five presets bound to `1`–`5`, which are the ones I actually use, I consider none of them to be "ready".
 
-Press `5` or run `tslime --preset bigbang` to watch the trails gather into a single ring.
+### BIGBANG
+
+<p align="center">
+  <img src="assets/demos/bigbang.gif" width="400" alt="Scattered trails gather into a golden ring, turn green, collapse to a white core and burst outward in four jets.">
+</p>
+
+Press `5` or run `tslime --preset bigbang`. Each fresh start scatters 10,000
+agents across a broad circular band. A single ring forms as they follow one
+another’s trails. On the default 400×200 grid, expect the first burst in about
+ten seconds at normal speed. The time between later bursts varies with the seed.
+
 The Warm palette holds for 1.5 simulation seconds after the ring forms, then shifts
 at 15°/s and accelerates to 45°/s as the ring closes. The core brightens to
 white as it bursts, then the trails cool back to Warm over one simulation
 second. Press `o` to take manual control or use `--palette-shift 0`
 to keep the colors fixed.
-
-### BIGBANG showcase
-
-<p align="center">
-  <img src="assets/demos/bigbang.gif" width="224" alt="Two BIGBANG cycles. A warm ring turns green and blue, collapses into a white core and bursts outward in four directions.">
-</p>
-
-For a run with frequent bursts, try seed 18 on a small square grid with 12,000 agents.
-
-```sh
-tslime --live --preset bigbang --seed 18 --resolution 112x112 --population 12000 --skip-warmup --chrome-style minimal --aspect square --time-scale 4
-```
-
-At 4× playback, look for the first burst about 10 seconds in, then another every
-4–5 seconds for roughly the next 80 seconds. Longer quiet stretches follow.
-Keep `--skip-warmup` to reproduce the opening. Remove `--time-scale 4` to
-watch the same sequence at normal speed.
-
-In a ten-minute simulation on macOS, this setup produced 23 complete bursts.
-The default 400×200 grid and 50,000 agents produced one with the same seed
-and warmup skipped. Other seeds can behave quite differently.
 
 ## Experimental Features 
 
