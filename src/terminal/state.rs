@@ -679,6 +679,10 @@ pub struct RuntimeState {
     pub fast_mode_enabled: bool,
     /// Palette shift speed.
     pub palette_shift_speed: PaletteShiftSpeed,
+    /// Present while the preset controls the hue. Manual speed takes over on O.
+    pub(crate) ring_shift: Option<crate::app::ring_shift::RingShift>,
+    /// Fraction of BIGBANG's next 30 Hz simulation step, independent of hue controls.
+    pub(crate) bigbang_step_fraction: f32,
     /// Invert palette.
     pub invert_palette: bool,
     /// Reverse palette.
@@ -913,6 +917,8 @@ impl RuntimeState {
             max_brightness: cli_config.max_brightness,
             fast_mode_enabled: false,
             palette_shift_speed: PaletteShiftSpeed::Off,
+            ring_shift: None,
+            bigbang_step_fraction: 0.0,
             invert_palette: false,
             reverse_palette: false,
             intensity_mapping: crate::render::palette::IntensityMapping::linear(),
@@ -1730,9 +1736,20 @@ impl RuntimeState {
         self.fast_mode_enabled = !self.fast_mode_enabled;
     }
 
+    pub(crate) fn reset_ring_cycle(&mut self) {
+        self.bigbang_step_fraction = 0.0;
+        if let Some(shift) = &mut self.ring_shift {
+            *shift = Default::default();
+        }
+    }
+
     /// Cycles palette shift speed.
     pub fn cycle_palette_shift_speed(&mut self) {
         self.force_checkpoint();
+        if self.ring_shift.take().is_some() {
+            self.palette_shift_speed = PaletteShiftSpeed::Off;
+            return;
+        }
         self.palette_shift_speed = match self.palette_shift_speed {
             PaletteShiftSpeed::Off => PaletteShiftSpeed::Slow,
             PaletteShiftSpeed::Slow => PaletteShiftSpeed::Medium,

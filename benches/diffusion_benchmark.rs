@@ -193,22 +193,30 @@ fn bench_diffuse_comparison(c: &mut Criterion) {
     group.finish();
 }
 
-fn bench_diffuse_gaussian_separable_sigma3(c: &mut Criterion) {
+fn bench_diffuse_gaussian_separable(c: &mut Criterion) {
+    use tslime::simulation::config::{Preset, SimConfig};
     use tslime::simulation::trail_map::TrailMap;
 
-    let width = 400;
-    let height = 400;
-    let mut tm = TrailMap::new(width, height);
-    let data = tm.current_mut();
-    for (i, v) in data.iter_mut().enumerate() {
-        *v = (i * 7 % 100) as f32 / 10.0;
-    }
+    let bigbang = SimConfig::from(Preset::BigBang);
+    for (name, height, sigma) in [
+        ("diffuse_gaussian_separable_sigma3", 400, 3.0),
+        (
+            "diffuse_gaussian_separable_bigbang",
+            200,
+            bigbang.diffusion_sigma,
+        ),
+    ] {
+        let mut tm = TrailMap::new(400, height);
+        for (i, v) in tm.current_mut().iter_mut().enumerate() {
+            *v = (i * 7 % 100) as f32 / 10.0;
+        }
 
-    c.bench_function("diffuse_gaussian_separable_sigma3", |b| {
-        b.iter(|| {
-            tm.diffuse_gaussian_separable(black_box(3.0));
+        c.bench_function(name, |b| {
+            b.iter(|| {
+                tm.diffuse_gaussian_separable(black_box(sigma));
+            });
         });
-    });
+    }
 }
 
 fn bench_decay_gamma(c: &mut Criterion) {
@@ -290,7 +298,7 @@ criterion_group!(
     bench_diffuse_mean3x3,
     bench_diffuse_gaussian,
     bench_diffuse_comparison,
-    bench_diffuse_gaussian_separable_sigma3,
+    bench_diffuse_gaussian_separable,
     bench_decay_gamma,
     bench_afterglow_ema_pass,
     bench_fold_deposits_sqrt

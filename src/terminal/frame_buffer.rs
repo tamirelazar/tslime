@@ -89,6 +89,25 @@ pub struct FrameBuffer {
 }
 
 impl FrameBuffer {
+    /// Bring the trail toward white at its existing peak channel intensity.
+    /// Black stays black, and backgrounds and later overlays are unaffected.
+    pub(crate) fn whiten_trails(&mut self, amount: f32) {
+        if amount <= 0.0 {
+            return;
+        }
+        let whiten = |color: RgbColor| {
+            let peak = color.r.max(color.g).max(color.b);
+            color.blend(&RgbColor::new(peak, peak, peak), amount)
+        };
+        for cell in &mut self.cells {
+            if let Some(rgb) = &mut cell.fg_color_rgb {
+                *rgb = whiten(*rgb);
+            } else if let Some(index) = &mut cell.fg_color_256 {
+                *index = palette::rgb_to_256(whiten(palette::ANSI_256_TO_RGB[*index as usize]));
+            }
+        }
+    }
+
     /// Get the width of the frame buffer.
     pub fn width(&self) -> usize {
         self.width
@@ -2693,6 +2712,28 @@ impl Command for &FrameBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peak_white_hides_the_hue_change_without_lighting_the_background() {
+        let mut buffer = FrameBuffer::new(3, 1, ColorMode::TrueColor, None);
+        let bg = RgbColor::new(3, 4, 5);
+        for (x, color) in [
+            RgbColor::new(10, 170, 200),
+            RgbColor::new(200, 65, 0),
+            RgbColor::new(0, 0, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            buffer.set_cell(x, 0, Cell::new('⣿').with_fg(color).with_bg(bg));
+        }
+        buffer.whiten_trails(1.0);
+        assert_eq!(
+            buffer.get_rgb_pixels(),
+            [200, 200, 200, 200, 200, 200, 0, 0, 0]
+        );
+        assert_eq!(buffer.get_cell(0, 0).bg_color_rgb, Some(bg));
+    }
 
     #[test]
     fn test_frame_buffer_creation() {

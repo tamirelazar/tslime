@@ -20,6 +20,8 @@ pub struct TrailMap {
     current: Vec<f32>,
     scratch: Vec<f32>,
     gaussian_kernel: [f32; 25],
+    /// Reused 1D weights and one padded row for wide Gaussian blurs.
+    separable_work: Vec<f32>,
     /// The Gaussian sigma the current `gaussian_kernel` was generated from.
     sigma: f32,
     trail_sum: f32,
@@ -116,38 +118,12 @@ fn diffuse_edges<const N: usize>(
 impl TrailMap {
     /// Create a new trail map with default Gaussian sigma of 1.0.
     pub fn new(width: usize, height: usize) -> Self {
-        let size = width * height;
-        let gaussian_kernel = generate_gaussian_kernel(1.0);
-        Self {
-            width,
-            height,
-            current: vec![0.0; size],
-            scratch: vec![0.0; size],
-            gaussian_kernel,
-            sigma: 1.0,
-            trail_sum: 0.0,
-            boundary_mode: BoundaryMode::Bounce,
-            blend_src: Vec::new(),
-            accum: Vec::new(),
-        }
+        Self::new_with_sigma(width, height, 1.0)
     }
 
     /// Create a new trail map with custom Gaussian sigma.
     pub fn new_with_sigma(width: usize, height: usize, sigma: f32) -> Self {
-        let size = width * height;
-        let gaussian_kernel = generate_gaussian_kernel(sigma);
-        Self {
-            width,
-            height,
-            current: vec![0.0; size],
-            scratch: vec![0.0; size],
-            gaussian_kernel,
-            sigma,
-            trail_sum: 0.0,
-            boundary_mode: BoundaryMode::Bounce,
-            blend_src: Vec::new(),
-            accum: Vec::new(),
-        }
+        Self::new_with_sigma_and_boundary(width, height, sigma, BoundaryMode::Bounce)
     }
 
     /// Create a new trail map with custom Gaussian sigma and boundary mode.
@@ -165,6 +141,7 @@ impl TrailMap {
             current: vec![0.0; size],
             scratch: vec![0.0; size],
             gaussian_kernel,
+            separable_work: Vec::new(),
             sigma,
             trail_sum: 0.0,
             boundary_mode,
@@ -1016,41 +993,64 @@ impl TrailMap {
     pub fn diffuse_gaussian_separable(&mut self, sigma: f32) {
         let width = self.width;
         let height = self.height;
+        if width == 0 || height == 0 {
+            return;
+        }
         let sigma = sigma.max(0.1);
-        let radius = (3.0 * sigma).ceil() as i32;
+        let radius = (3.0 * sigma).ceil() as usize;
         // Build normalized 1D kernel.
-        let kernel_len = (2 * radius + 1) as usize;
-        let mut kernel = Vec::with_capacity(kernel_len);
+        let kernel_len = 2 * radius + 1;
+        self.separable_work
+            .resize(kernel_len + width + 2 * radius, 0.0);
+        let (kernel, padded) = self.separable_work.split_at_mut(kernel_len);
         let two_sigma2 = 2.0 * sigma * sigma;
         let mut ksum = 0.0f32;
-        for k in -radius..=radius {
-            let w = (-(k as f32 * k as f32) / two_sigma2).exp();
-            kernel.push(w);
-            ksum += w;
+        for (i, weight) in kernel.iter_mut().enumerate() {
+            let k = (i as isize - radius as isize) as f32;
+            *weight = (-(k * k) / two_sigma2).exp();
+            ksum += *weight;
         }
-        for w in &mut kernel {
+        for w in kernel.iter_mut() {
             *w /= ksum;
         }
-        // Horizontal pass: current -> scratch.
-        for y in 0..height {
-            for x in 0..width {
-                let mut sum = 0.0f32;
-                for (ki, k) in (-radius..=radius).enumerate() {
-                    let nx = boundary_index(x as isize + k as isize, width, self.boundary_mode);
-                    sum += self.current[y * width + nx] * kernel[ki];
-                }
-                self.scratch[y * width + x] = sum;
+
+        // Work across a row for each tap. This preserves the exact addition
+        // order per cell and keeps boundary arithmetic out of the inner loops.
+        fn add_row(dst: &mut [f32], src: &[f32], weight: f32) {
+            for (out, &value) in dst.iter_mut().zip(src) {
+                *out += value * weight;
             }
         }
-        // Vertical pass: scratch -> current.
-        for y in 0..height {
-            for x in 0..width {
-                let mut sum = 0.0f32;
-                for (ki, k) in (-radius..=radius).enumerate() {
-                    let ny = boundary_index(y as isize + k as isize, height, self.boundary_mode);
-                    sum += self.scratch[ny * width + x] * kernel[ki];
-                }
-                self.current[y * width + x] = sum;
+
+        // Horizontal pass. Only the padding needs reflection or wrapping.
+        for (src, dst) in self
+            .current
+            .chunks_exact(width)
+            .zip(self.scratch.chunks_exact_mut(width))
+        {
+            padded[radius..radius + width].copy_from_slice(src);
+            for i in 0..radius {
+                padded[i] =
+                    src[boundary_index(i as isize - radius as isize, width, self.boundary_mode)];
+                padded[radius + width + i] =
+                    src[boundary_index((width + i) as isize, width, self.boundary_mode)];
+            }
+            dst.fill(0.0);
+            for (i, &weight) in kernel.iter().enumerate() {
+                add_row(dst, &padded[i..i + width], weight);
+            }
+        }
+        // Vertical pass. Map each source row once for all columns.
+        for (y, dst) in self.current.chunks_exact_mut(width).enumerate() {
+            dst.fill(0.0);
+            for (i, &weight) in kernel.iter().enumerate() {
+                let ny = boundary_index(
+                    (y + i) as isize - radius as isize,
+                    height,
+                    self.boundary_mode,
+                );
+                let start = ny * width;
+                add_row(dst, &self.scratch[start..start + width], weight);
             }
         }
     }
@@ -1284,6 +1284,41 @@ mod tests {
         trail.diffuse();
         let value = trail.get(5, 5);
         assert!(value > 0.0 && value < 9.0);
+    }
+
+    #[test]
+    fn wide_blur_matches_scalar_passes_including_edges() {
+        // A one-bit difference in a trail can eventually change an agent's turn.
+        for mode in [BoundaryMode::Bounce, BoundaryMode::Wrap] {
+            for (width, height) in [(1, 2), (4, 3), (37, 19), (400, 3)] {
+                let mut field = TrailMap::new_with_sigma_and_boundary(width, height, 1.0, mode);
+                for (i, v) in field.current_mut().iter_mut().enumerate() {
+                    *v = ((i * 31) % 67) as f32 / 7.0;
+                }
+                let mut expected = field.current().to_vec();
+                for sigma in [2.199_999_8_f32, 4.0, 2.1] {
+                    let radius = (3.0 * sigma).ceil() as isize;
+                    let weights: Vec<_> = (-radius..=radius)
+                        .map(|k| (-(k * k) as f32 / (2.0 * sigma * sigma)).exp())
+                        .collect();
+                    let total = weights.iter().sum::<f32>();
+                    for (dx, dy) in [(1, 0), (0, 1)] {
+                        let input = expected.clone();
+                        for (i, value) in expected.iter_mut().enumerate() {
+                            let x = (i % width) as isize;
+                            let y = (i / width) as isize;
+                            *value = (-radius..=radius).zip(&weights).fold(0.0, |sum, (k, w)| {
+                                let nx = boundary_index(x + dx * k, width, mode);
+                                let ny = boundary_index(y + dy * k, height, mode);
+                                sum + input[ny * width + nx] * (w / total)
+                            });
+                        }
+                    }
+                    field.diffuse_gaussian_separable(sigma);
+                    assert_eq!(field.current(), expected);
+                }
+            }
+        }
     }
 
     #[test]

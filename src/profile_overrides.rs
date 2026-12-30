@@ -620,12 +620,14 @@ impl ProfileOverrides {
             config.time_scale = scale;
         }
 
-        // High FPS optimization: use Gaussian with lower sigma for smoother diffusion
-        if let Some(fps) = self.fps {
-            if fps >= 60 && self.diffusion_kernel.is_none() && self.diffusion_sigma.is_none() {
-                config.diffusion_kernel = DiffusionKernel::Gaussian;
-                config.diffusion_sigma = 0.5;
-            }
+        // BIGBANG always diffuses at reference cadence, even on fast displays.
+        if self.preset != Some(Preset::BigBang)
+            && matches!(self.fps, Some(60..))
+            && self.diffusion_kernel.is_none()
+            && self.diffusion_sigma.is_none()
+        {
+            config.diffusion_kernel = DiffusionKernel::Gaussian;
+            config.diffusion_sigma = 0.5;
         }
 
         // Attractors: CLI overrides; absent --attract, the preset's survive.
@@ -901,6 +903,7 @@ impl ProfileOverrides {
             charset,
             color_aa,
             hue_shift,
+            ring_shift: art.ring_shift && self.hue_shift.is_none(),
             auto_normalize,
             intensity_mapping: art.intensity_mapping,
             palette_cycle: art.palette_cycle,
@@ -1423,6 +1426,22 @@ mod tests {
         let c = resolve(&["--sensor-angle", "30", "--population", "10000"]).sim;
         assert_eq!(c.sensor_angle, 30.0);
         assert_eq!(c.total_population(), 10000);
+    }
+
+    #[test]
+    fn explicit_shift_including_zero_overrides_bigbang_cycle() {
+        for speed in ["0", "15"] {
+            let profile = resolve(&["--preset", "BIGBANG", "--palette-shift", speed]);
+            assert!(!profile.render.ring_shift);
+            assert_eq!(profile.render.hue_shift, speed.parse::<f32>().unwrap());
+        }
+    }
+
+    #[test]
+    fn bigbang_keeps_its_diffusion_at_high_fps() {
+        let normal = resolve(&["--preset", "bigbang"]);
+        let fast = resolve(&["--preset", "bigbang", "--fps", "60"]);
+        assert_eq!(normal, fast);
     }
 
     #[test]

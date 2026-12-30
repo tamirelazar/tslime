@@ -2,7 +2,7 @@ use crate::cli::{AttractorArg, ObstacleArg, SpeciesArg};
 use crate::profile_overrides::ProfileOverrides;
 use crate::render::charset::Charset;
 use crate::render::palette::Palette;
-use crate::simulation::config::{SimConfig, TerrainType};
+use crate::simulation::config::{Preset, SimConfig, TerrainType};
 use crate::terminal::control::RuntimeState;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -83,9 +83,11 @@ pub fn capture_overrides(
 
     let intensity_mapping = Some(rs.intensity_mapping.clone());
 
+    // BIGBANG also selects the simulation cadence. Save its base and any
+    // manual speed override, never the hue at the instant of capture.
+    let bigbang = rs.active_overrides.preset == Some(Preset::BigBang);
     ProfileOverrides {
-        // provenance — not set on save (these would only appear in preset TOML)
-        preset: None,
+        preset: bigbang.then_some(Preset::BigBang),
         seed: None,
 
         // sim levers (sourced from sim_config)
@@ -182,7 +184,8 @@ pub fn capture_overrides(
         palette: Some(palette),
         charset: Some(charset),
         color_aa,
-        hue_shift: None,
+        hue_shift: (bigbang && rs.ring_shift.is_none())
+            .then(|| rs.palette_shift_speed.degrees_per_second()),
         // Serialize the explicit live value for dirty parity: a clean
         // auto-normalized preset must project identically on both sides.
         auto_normalize: Some(rs.auto_normalize),

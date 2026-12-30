@@ -129,6 +129,8 @@ pub enum Preset {
     /// The tslime logo held as a stable figure: constellation re-stamp behavior
     /// with the embedded logo image as the template (FoodConstellation init).
     Trademark,
+    /// A single ring of trails collapses and bursts outward.
+    BigBang,
 }
 
 /// Static identity of one preset: the enum variant, its display name, extra
@@ -341,6 +343,12 @@ pub const PRESETS: &[PresetSpec] = &[
         aliases: &["logo", "logo-constellation", "logogram", "tslime"],
         quick_key: Some('4'),
     },
+    PresetSpec {
+        preset: Preset::BigBang,
+        name: "BIGBANG",
+        aliases: &["big-bang"],
+        quick_key: Some('5'),
+    },
 ];
 
 /// Looks up a preset by display name or alias (case-insensitive).
@@ -446,6 +454,7 @@ impl Preset {
             Codex => "typographic engraving",
             Tide => "living water, shifting hue",
             Trademark => "the living tslime mark",
+            BigBang => "one ring collapses into a burst",
         }
     }
 }
@@ -2552,7 +2561,9 @@ mod tests {
         assert_eq!(preset_for_set_key('2'), Some(Preset::Constellation));
         assert_eq!(preset_for_set_key('3'), Some(Preset::Vinescii));
         assert_eq!(preset_for_set_key('4'), Some(Preset::Trademark));
-        for c in ['5', '6', '7'] {
+        assert_eq!(preset_for_set_key('5'), Some(Preset::BigBang));
+        assert_eq!(preset_for_compare_key('%'), Some(Preset::BigBang));
+        for c in ['6', '7'] {
             assert_eq!(
                 preset_for_set_key(c),
                 None,

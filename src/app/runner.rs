@@ -91,6 +91,48 @@ pub(crate) fn effective_init_mode(base: InitMode) -> InitMode {
     base
 }
 
+fn warmup_fade(skip_warmup: bool, counter: usize, warmup_frames: usize) -> f32 {
+    if skip_warmup {
+        return 1.0;
+    }
+    let transition_frame = counter
+        .saturating_sub(warmup_frames)
+        .min(TRANSITION_DURATION_FRAMES);
+    transition_frame as f32 / TRANSITION_DURATION_FRAMES as f32
+}
+
+fn advance_simulation(sim: &mut Simulation, state: &mut RuntimeState, sim_dt: f32) {
+    // BIGBANG needs the original balance of movement and diffusion. Shorter
+    // steps at high FPS or slow playback can trap the agents in the core.
+    let (steps, step_dt) = if state.active_overrides.preset == Some(Preset::BigBang) {
+        state.bigbang_step_fraction += sim_dt / REFERENCE_TIME_STEP;
+        // Round to the nearest tick and carry the signed remainder. This
+        // keeps a fractional speed from slipping a whole step at a boundary.
+        let steps = state.bigbang_step_fraction.round();
+        state.bigbang_step_fraction -= steps;
+        (steps as usize, REFERENCE_TIME_STEP)
+    } else {
+        (1, sim_dt)
+    };
+
+    for _ in 0..steps {
+        let fade = warmup_fade(
+            state.app.skip_warmup,
+            state.warmup_counter,
+            state.app.warmup_frames,
+        );
+        let speed = WARMUP_SPEED_MULTIPLIER + (1.0 - WARMUP_SPEED_MULTIPLIER) * fade;
+        let dt = step_dt * speed.clamp(WARMUP_SPEED_MULTIPLIER, 1.0);
+        sim.update(dt / REFERENCE_TIME_STEP);
+        if let Some(shift) = &mut state.ring_shift {
+            shift.update(sim.trail_map(), dt);
+        }
+        if fade < 1.0 {
+            state.increment_warmup();
+        }
+    }
+}
+
 /// Checks if simulation should auto-reset based on entropy collapse.
 ///
 /// Monitors entropy levels and resets the simulation if it collapses
@@ -130,6 +172,7 @@ fn check_auto_reset(
         // NOT the startup `init_mode` local which is stale after a config load.
         let init_mode = effective_init_mode(runtime_state.original_init_mode);
         sim.reset(new_seed, init_mode);
+        runtime_state.reset_ring_cycle();
         runtime_state.reset_collapse_counter();
         runtime_state.reset_warmup();
         runtime_state.food_persist_counter = 0;
@@ -396,6 +439,7 @@ fn build_param_views_for_category(
     let theme = runtime_state.current_theme_name().to_string();
 
     let shift_name = match runtime_state.palette_shift_speed {
+        _ if runtime_state.ring_shift.is_some() => "Ring",
         PaletteShiftSpeed::Off => "Off",
         PaletteShiftSpeed::Slow => "Slow",
         PaletteShiftSpeed::Medium => "Medium",
@@ -1102,7 +1146,7 @@ pub fn run_simulation(
     let mut current_auto_normalize = runtime_state.auto_normalize;
     let mut adaptive_brightness =
         AdaptiveBrightness::new(args.normalize_window, current_auto_normalize);
-    let mut hue_offset: f32 = 0.0;
+    let mut manual_hue: f32 = 0.0;
 
     if args.random {
         runtime_state.randomize_params();
@@ -1562,47 +1606,17 @@ pub fn run_simulation(
         let in_warmup = !runtime_state.app.skip_warmup
             && runtime_state.is_in_warmup(runtime_state.app.warmup_frames);
 
-        let frames_since_warmup = runtime_state
-            .warmup_counter
-            .saturating_sub(runtime_state.app.warmup_frames);
-        let in_transition = frames_since_warmup < TRANSITION_DURATION_FRAMES;
+        let fade_factor = warmup_fade(
+            runtime_state.app.skip_warmup,
+            runtime_state.warmup_counter,
+            runtime_state.app.warmup_frames,
+        );
 
-        // Warmup→normal handoff: 0.0 during warmup, ramps 0→1 over
-        // TRANSITION_DURATION_FRAMES, then holds at 1.0.
-        let fade_factor = if in_warmup {
-            0.0
-        } else if in_transition {
-            frames_since_warmup as f32 / TRANSITION_DURATION_FRAMES as f32
-        } else {
-            1.0
-        };
-
+        timer.start_sim();
         if !runtime_state.is_paused {
-            timer.start_sim();
-
-            // Ramp sim speed from WARMUP_SPEED_MULTIPLIER up to 1.0 as warmup ends.
-            let speed_multiplier =
-                WARMUP_SPEED_MULTIPLIER + (1.0 - WARMUP_SPEED_MULTIPLIER) * fade_factor;
-
-            // Clamp against floating-point drift.
-            let speed_multiplier = speed_multiplier.clamp(WARMUP_SPEED_MULTIPLIER, 1.0);
-
-            let adjusted_dt = sim_dt * speed_multiplier;
-            sim.update(adjusted_dt / REFERENCE_TIME_STEP);
-
-            // Cap the counter so it stops once warmup + transition are complete.
-            if !runtime_state.app.skip_warmup
-                && runtime_state.warmup_counter
-                    < runtime_state.app.warmup_frames + TRANSITION_DURATION_FRAMES
-            {
-                runtime_state.increment_warmup();
-            }
-
-            timer.end_sim_start_render();
-        } else {
-            timer.start_sim();
-            timer.end_sim_start_render();
+            advance_simulation(sim, &mut runtime_state, sim_dt);
         }
+        timer.end_sim_start_render();
 
         #[cfg(feature = "audio")]
         if let Some(ref c) = choir {
@@ -1715,7 +1729,7 @@ pub fn run_simulation(
 
         // Warmup brightness boost, eased out with the same fade_factor as the
         // speed ramp.
-        if in_warmup || in_transition {
+        if fade_factor < 1.0 {
             // Inverse of fade_factor: 1.0 during warmup, easing to 0.0 as the
             // boost fades out.
             let brightness_fade = 1.0 - fade_factor;
@@ -1730,19 +1744,26 @@ pub fn run_simulation(
         let shift_degrees = runtime_state.palette_shift_speed.degrees_per_second();
         let is_off = runtime_state.palette_shift_speed == PaletteShiftSpeed::Off;
 
-        if is_off && hue_offset.abs() > 0.05 {
+        if runtime_state.ring_shift.is_some() {
+            manual_hue = 0.0;
+        } else if is_off && manual_hue.abs() > 0.05 {
             let lerp_factor = 3.0 * dt;
-            hue_offset *= 1.0 - lerp_factor;
+            manual_hue *= 1.0 - lerp_factor;
 
-            if hue_offset.abs() < 0.1 {
-                hue_offset = 0.0;
+            if manual_hue.abs() < 0.1 {
+                manual_hue = 0.0;
             }
         } else if !is_off {
-            hue_offset += shift_degrees * dt;
-            hue_offset %= 360.0;
+            manual_hue += shift_degrees * dt;
+            manual_hue %= 360.0;
         }
 
+        let (hue_offset, white_mix) = runtime_state
+            .ring_shift
+            .as_ref()
+            .map_or((manual_hue, 0.0), |s| (s.hue, s.white_mix()));
         renderer.set_hue_shift(hue_offset);
+        renderer.set_trail_whitening(white_mix);
 
         // Build preset comparison overlay (Shift+1-7 keys)
         let preset_comparison_lines: Option<RenderedOverlay> = if runtime_state
@@ -2475,7 +2496,7 @@ pub fn run_simulation(
                                 )?;
                                 if is_reset {
                                     // Reset-specific loop-local side effects.
-                                    hue_offset = 0.0;
+                                    manual_hue = 0.0;
                                 }
                                 // do_swap → apply_render_config may flip auto_normalize
                                 // (preset/config can default it ON); re-sync the
@@ -2803,6 +2824,7 @@ pub fn run_simulation(
                             };
                             runtime_state.original_seed = seed;
                             sim.reset(seed, init_mode);
+                            runtime_state.reset_ring_cycle();
                         }
                         ControlAction::QuickKey(c) => match resolve_bind(c, &user_binds) {
                             Some(crate::keybind_manager::BindTarget::Preset(preset)) => {
@@ -3357,7 +3379,7 @@ pub fn run_simulation(
                                 args.normalize_window,
                             )?;
                             if applied {
-                                hue_offset = 0.0;
+                                manual_hue = 0.0;
                             }
                         }
                         ControlAction::ToggleDashboard => {
@@ -3432,7 +3454,7 @@ pub fn run_simulation(
                             renderer.set_window_frame(runtime_state.window_frame);
                             reflow_frame_ring(
                                 runtime_state.window_frame,
-                                (config.frame_matte_cols, config.frame_matte_rows),
+                                (sim.config().frame_matte_cols, sim.config().frame_matte_rows),
                                 runtime_state.chrome_style,
                                 (term_width as usize, term_height as usize),
                                 &mut window,
@@ -3450,7 +3472,7 @@ pub fn run_simulation(
                             renderer.set_window_frame(runtime_state.window_frame);
                             reflow_frame_ring(
                                 runtime_state.window_frame,
-                                (config.frame_matte_cols, config.frame_matte_rows),
+                                (sim.config().frame_matte_cols, sim.config().frame_matte_rows),
                                 runtime_state.chrome_style,
                                 (term_width as usize, term_height as usize),
                                 &mut window,
@@ -4086,6 +4108,24 @@ mod tests {
     }
 
     #[test]
+    fn bigbang_keeps_reference_steps_across_speed_changes() {
+        let mut state = controls_test_state();
+        state.active_overrides.preset = Some(Preset::BigBang);
+        state.app.skip_warmup = true;
+        let mut config = SimConfig::from(Preset::BigBang);
+        config.species_configs[0].count = 250;
+        let mut actual = Simulation::new(96, 64, config.clone(), 7, InitMode::Random, 0);
+        let mut expected = Simulation::new(96, 64, config, 7, InitMode::Random, 0);
+        for scale in [0.5, 1.0, 1.5, 2.0] {
+            advance_simulation(&mut actual, &mut state, scale * REFERENCE_TIME_STEP);
+        }
+        for _ in 0..5 {
+            expected.update(1.0);
+        }
+        assert_eq!(actual.trail_map().current(), expected.trail_map().current());
+    }
+
+    #[test]
     fn tune_view_for_numeric_adjust_is_some_with_gauge() {
         let state = controls_test_state();
         let ctx = controls_test_ctx();
@@ -4536,7 +4576,11 @@ mod keybind_resolution_tests {
             resolve_bind('1', &m),
             Some(BindTarget::Preset(Preset::Fire))
         );
-        assert_eq!(resolve_bind('5', &m), None);
+        assert_eq!(
+            resolve_bind('5', &m),
+            Some(BindTarget::Preset(Preset::BigBang))
+        );
+        assert_eq!(resolve_bind('6', &m), None);
         m.insert('5', BindTarget::Config("mynight".to_string()));
         assert_eq!(
             resolve_bind('5', &m),
