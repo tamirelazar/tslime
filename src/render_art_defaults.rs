@@ -38,6 +38,8 @@ pub(crate) struct RenderArtDefaults {
     pub color_aa: Option<crate::render::antialiasing::AaStrength>,
     /// Per-preset animated hue-shift in degrees/second. Identity = 0.0 (off).
     pub hue_shift: f32,
+    /// Drive hue from the gathering and collapse of a trail ring.
+    pub ring_shift: bool,
     /// Adaptive-brightness auto-normalization. None = inherit (default off); a
     /// preset may default it ON without dirtying a clean session.
     pub auto_normalize: Option<bool>,
@@ -61,6 +63,7 @@ impl Default for RenderArtDefaults {
             charset: None,
             color_aa: None,
             hue_shift: 0.0,
+            ring_shift: false,
             auto_normalize: None,
             afterglow: 0.0,
             afterglow_rate: 0.05,
@@ -77,6 +80,7 @@ pub(crate) struct ResolvedRenderConfig {
     pub charset: crate::render::charset::Charset,
     pub color_aa: crate::render::antialiasing::AaStrength,
     pub hue_shift: f32,
+    pub ring_shift: bool,
     pub auto_normalize: bool,
     pub intensity_mapping: crate::render::palette::IntensityMapping,
     pub palette_cycle: crate::render::palette::PaletteCycle,
@@ -111,6 +115,7 @@ impl Default for ResolvedRenderConfig {
             charset: ALL_CHARSETS[0].clone(),
             color_aa: crate::config_defaults::DEFAULT_COLOR_AA[0],
             hue_shift: 0.0,
+            ring_shift: false,
             auto_normalize: false,
             intensity_mapping: crate::render::palette::IntensityMapping::logarithmic(10.0),
             palette_cycle: crate::render::palette::PaletteCycle::default(),
@@ -163,6 +168,13 @@ impl From<Preset> for RenderArtDefaults {
             Preset::Organic => Self {
                 charset: Some(Charset::Braille),
                 palette: Some(Palette::Vibrant),
+                ..Self::default()
+            },
+            Preset::BigBang => Self {
+                charset: Some(Charset::Braille),
+                palette: Some(Palette::Warm),
+                color_aa: Some(AaStrength::Strong),
+                ring_shift: true,
                 ..Self::default()
             },
             // Quadrant charset + Subtle color-AA.

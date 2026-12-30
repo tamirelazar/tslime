@@ -41,6 +41,7 @@ const PRESETS: &[&str] = &[
     "codex",
     "tide",
     "logo",
+    "bigbang",
 ];
 
 /// Dump the assembled config for `preset` by invoking the binary's hidden

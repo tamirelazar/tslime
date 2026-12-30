@@ -98,7 +98,7 @@ Screensaver mode exits on the first keypress:
 tslime -S
 ```
 
-Some of the presets I use come pre-loaded and are bound to the `1`-`4` keys. You can bind any preset or saved-config to the number keys via a config file.
+Some of the presets I use come pre-loaded and are bound to the `1`–`5` keys. You can bind any preset or saved-config to the number keys via a config file.
 
 `tslime --help` lists every flag. `tslime --explain` walks through what each
 simulation parameter does and how the parameters interact.
@@ -168,8 +168,8 @@ key = "5"
 config = "my-night-config"
 ```
 
-- **Keys**: Bind to any digit `1`–`7`. Keys `1`–`4` default to Organic, Constellation, Vinescii, and Trademark; user entries override.
-- **Targets**: Bind to either a `preset` (any of ~31 named presets) or a `config` (any saved configuration from `Ctrl+S`).
+- **Keys**: Bind to any digit `1`–`7`. Keys `1`–`5` default to Organic, Constellation, Vinescii, Trademark, and BIGBANG. User entries override these defaults.
+- **Targets**: Bind to either a `preset` (any named preset) or a `config` (any saved configuration from `Ctrl+S`).
 - **Comparison**: Press `Shift+1` through `Shift+7` to compare the bound preset or config against the current settings (A/B mode).
 - **Live bindings**: The `?` overlay shows current key bindings and their targets.
 
@@ -191,12 +191,18 @@ In general, mature (= fun to play with) features will have runtime controls, whi
 </tr>
 </table>
 
-There are ~31 named presets: network, exploratory, tendrils, organic, fire, river,
+The named presets include network, exploratory, tendrils, organic, fire, river,
 petri, vortex, lightning, chaosedge, blob, slime, vines, vinescii, smoke, vortex36,
 dynamictendrils, mold, etching, drift, constellation, mosaic, marble, prism, vellum,
-forge, wane, gossamer, codex, tide, and trademark. Palettes and character sets are independent of
+forge, wane, gossamer, codex, tide, trademark, and bigbang. Palettes and character sets are independent of
 the preset and can be cycled at runtime. Preset parameters are defined in
-`src/simulation/config.rs` and `src/preset_sim_defaults.rs`. Please note that a lot of them are WIP that is seeking feedback (from you!). Other than the 4 preset bound to `1`-`4`, which are the ones i actually use, i consider none of them to be "ready". 
+`src/simulation/config.rs` and `src/preset_sim_defaults.rs`. Please note that a lot of them are WIP that is seeking feedback (from you!). Other than the five presets bound to `1`–`5`, which are the ones I actually use, I consider none of them to be "ready".
+
+Press `5` or run `tslime --preset bigbang` to watch the trails gather into a single ring.
+The Warm palette holds for 1.5 simulation seconds after the ring forms, then shifts
+at 15°/s and accelerates to 45°/s as the ring closes. The burst restores the
+starting colors. Press `o` to take manual control or use `--palette-shift 0`
+to keep the colors fixed.
 
 ## Experimental Features 
 

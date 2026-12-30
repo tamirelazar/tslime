@@ -11,8 +11,8 @@
 
 use crate::config_defaults::{agent, environment as env_consts, time as time_consts, trail};
 use crate::simulation::config::{
-    Attractor, BoundaryMode, DepositCurve, DiffusionKernel, InitMode, Obstacle, Preset,
-    RespawnConfig, SamplingMode, SimConfig, SpeciesConfig, TerrainType, Wind, WindowFrame,
+    Attractor, BoundaryMode, ChromeStyle, DepositCurve, DiffusionKernel, InitMode, Obstacle,
+    Preset, RespawnConfig, SamplingMode, SimConfig, SpeciesConfig, TerrainType, Wind, WindowFrame,
 };
 
 /// Declarative per-preset sim-layer spec (see module docs).
@@ -34,6 +34,9 @@ pub(crate) struct PresetSimDefaults {
     pub deposit_gamma: f32,
     pub boundary_mode: BoundaryMode,
     pub window_frame: WindowFrame,
+    pub chrome_style: ChromeStyle,
+    pub frame_matte_cols: usize,
+    pub frame_matte_rows: usize,
     pub preferred_init_mode: Option<InitMode>,
     pub wind: Option<Wind>,
     pub background_color_inner: Option<String>,
@@ -79,6 +82,9 @@ impl Default for PresetSimDefaults {
             deposit_gamma: trail::DEFAULT_DEPOSIT_GAMMA,
             boundary_mode: BoundaryMode::Bounce,
             window_frame: WindowFrame::Frame,
+            chrome_style: ChromeStyle::Minimal,
+            frame_matte_cols: crate::config_defaults::frame_matte::DEFAULT_COLS,
+            frame_matte_rows: crate::config_defaults::frame_matte::DEFAULT_ROWS,
             preferred_init_mode: Some(InitMode::Food),
             wind: None,
             background_color_inner: None,
@@ -120,6 +126,9 @@ impl PresetSimDefaults {
         config.deposit_gamma = self.deposit_gamma;
         config.boundary_mode = self.boundary_mode;
         config.window_frame = self.window_frame;
+        config.chrome_style = self.chrome_style;
+        config.frame_matte_cols = self.frame_matte_cols;
+        config.frame_matte_rows = self.frame_matte_rows;
         config.preferred_init_mode = self.preferred_init_mode;
         config.wind = self.wind;
         config.background_color_inner = self.background_color_inner.clone();
@@ -210,6 +219,14 @@ impl From<Preset> for PresetSimDefaults {
             // look is render-only (Braille + Vibrant in RenderArtDefaults); no sim
             // deviation here, so a bare launch and `--preset organic` resolve identically.
             Preset::Organic => Self::default(),
+            Preset::BigBang => Self {
+                // Preserve the saved f32 exactly so seeded trajectories agree.
+                diffusion_sigma: 2.199_999_8,
+                chrome_style: ChromeStyle::Fullscreen,
+                frame_matte_cols: 4,
+                frame_matte_rows: 1,
+                ..Self::default()
+            },
             // Fast flame-like patterns
             Preset::Fire => Self {
                 sensor_angle: 15.0,
