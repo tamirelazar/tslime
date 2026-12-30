@@ -205,6 +205,27 @@ white as it bursts, then the trails cool back to Warm over one simulation
 second. Press `o` to take manual control or use `--palette-shift 0`
 to keep the colors fixed.
 
+### BIGBANG showcase
+
+<p align="center">
+  <img src="assets/demos/bigbang.gif" width="224" alt="Two BIGBANG cycles. A warm ring turns green and blue, collapses into a white core and bursts outward in four directions.">
+</p>
+
+For a run with frequent bursts, try seed 18 on a small square grid with 12,000 agents.
+
+```sh
+tslime --live --preset bigbang --seed 18 --resolution 112x112 --population 12000 --skip-warmup --chrome-style minimal --aspect square --time-scale 4
+```
+
+At 4× playback, look for the first burst about 10 seconds in, then another every
+4–5 seconds for roughly the next 80 seconds. Longer quiet stretches follow.
+Keep `--skip-warmup` to reproduce the opening. Remove `--time-scale 4` to
+watch the same sequence at normal speed.
+
+In a ten-minute simulation on macOS, this setup produced 23 complete bursts.
+The default 400×200 grid and 50,000 agents produced one with the same seed
+and warmup skipped. Other seeds can behave quite differently.
+
 ## Experimental Features 
 
 Most features aren't ready for the default experience. Each has a tracking issue describing current state (I hope) - which, in some cases, explains what's needed to make it work. 
