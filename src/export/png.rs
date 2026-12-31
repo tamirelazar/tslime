@@ -61,14 +61,14 @@ fn png_pixel_color(
 /// color modulation is applied identically to the live TUI render. Pass `None`
 /// to disable temporal color in the export.
 #[allow(clippy::too_many_arguments)]
-pub fn save_frame_as_png(
+pub fn save_frame_as_png<'a>(
     downsampled: &[Cell],
     width: usize,
     height: usize,
     palette: Palette,
     reverse_palette: bool,
     invert_palette: bool,
-    hue_shift: f32,
+    hue_shift: impl Into<palette::TrailTint<'a>>,
     intensity_mapping: Option<&IntensityMapping>,
     max_brightness: f32,
     temporal_strength: f32,
@@ -77,6 +77,7 @@ pub fn save_frame_as_png(
     palette_cycle: palette::PaletteCycle,
     temporal_accent: Option<palette::RgbColor>,
 ) -> Result<String, String> {
+    let tint = hue_shift.into();
     let img_width = width;
     let img_height = height * 2;
 
@@ -116,6 +117,7 @@ pub fn save_frame_as_png(
             0.0
         };
 
+        let (hue_shift, white) = tint.at(idx);
         let top_rgb = png_pixel_color(
             top_norm,
             palette.clone(),
@@ -128,7 +130,8 @@ pub fn save_frame_as_png(
             temporal_mode,
             palette_cycle,
             temporal_accent,
-        );
+        )
+        .whiten(white);
         let bottom_rgb = png_pixel_color(
             bottom_norm,
             palette.clone(),
@@ -141,7 +144,8 @@ pub fn save_frame_as_png(
             temporal_mode,
             palette_cycle,
             temporal_accent,
-        );
+        )
+        .whiten(white);
 
         let top_pixel: Rgb<u8> = Rgb([top_rgb.r, top_rgb.g, top_rgb.b]);
         let bottom_pixel: Rgb<u8> = Rgb([bottom_rgb.r, bottom_rgb.g, bottom_rgb.b]);

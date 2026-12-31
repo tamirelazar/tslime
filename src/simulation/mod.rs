@@ -367,6 +367,9 @@ impl Simulation {
             InitMode::Circle => {
                 Self::init_circle(rng, width, height, agents, population, species_id);
             }
+            InitMode::Annulus => {
+                Self::init_annulus(rng, width, height, agents, population, species_id);
+            }
             InitMode::Gradient => {
                 Self::init_gradient(rng, width, height, agents, population, species_id);
             }
@@ -465,6 +468,27 @@ impl Simulation {
             let x = center_x + angle.cos() * radius;
             let y = center_y + angle.sin() * radius;
             let heading = (angle + std::f32::consts::PI).atan2(0.0);
+            agents.push(Agent::new(x, y, heading, species_id));
+        }
+    }
+
+    fn init_annulus(
+        rng: &mut Rng,
+        width: usize,
+        height: usize,
+        agents: &mut Vec<Agent>,
+        population: usize,
+        species_id: u8,
+    ) {
+        // Leave space on both sides of the band. Random headings let
+        // the agents gather into a single ring through trail sensing.
+        let scale = width.min(height) as f32;
+        for _ in 0..population {
+            let angle = rng.gen_range(0.0..std::f32::consts::TAU);
+            let radius = rng.gen_range(0.25..0.45) * scale;
+            let x = width as f32 * 0.5 + radius * angle.cos();
+            let y = height as f32 * 0.5 + radius * angle.sin();
+            let heading = rng.gen_range(0.0..std::f32::consts::TAU);
             agents.push(Agent::new(x, y, heading, species_id));
         }
     }
@@ -1973,11 +1997,41 @@ mod tests {
     }
 
     #[test]
+    fn annulus_scales_with_the_short_side_and_replays_only_the_same_seed() {
+        let config = SimConfig::from(crate::simulation::config::Preset::BigBang);
+        for (w, h) in [(400, 200), (120, 240)] {
+            let mut sim = Simulation::new(w, h, config.clone(), 42, InitMode::Annulus, 0);
+            let positions = |s: &Simulation| {
+                s.agents()
+                    .iter()
+                    .map(|a| (a.x, a.y, a.heading))
+                    .collect::<Vec<_>>()
+            };
+            let start = positions(&sim);
+            assert_eq!(start.len(), config.total_population());
+            let mut inner = false;
+            let mut outer = false;
+            for &(x, y, _) in &start {
+                let radius = (x - w as f32 * 0.5).hypot(y - h as f32 * 0.5) / w.min(h) as f32;
+                assert!((0.24999..=0.45001).contains(&radius));
+                inner |= radius < 0.3;
+                outer |= radius > 0.4;
+            }
+            assert!(inner && outer);
+            sim.reset(43, InitMode::Annulus);
+            assert_ne!(positions(&sim), start);
+            sim.reset(42, InitMode::Annulus);
+            assert_eq!(positions(&sim), start);
+        }
+    }
+
+    #[test]
     fn test_init_modes() {
         let modes = [
             InitMode::Random,
             InitMode::CentralBurst,
             InitMode::Circle,
+            InitMode::Annulus,
             InitMode::Gradient,
             InitMode::WaveFront,
             InitMode::Spiral,

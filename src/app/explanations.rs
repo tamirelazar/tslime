@@ -94,6 +94,7 @@ pub fn print_parameter_explanations() {
     println!("    • random: Scattered throughout canvas");
     println!("    • central: Burst from center point");
     println!("    • circle: Ring around center");
+    println!("    • annulus: Scatter agents in a broad circular band");
     println!("    • gradient: Linear gradient distribution");
     println!("    • wave: Wave front from edge");
     println!("    • spiral: Spiral distribution");
@@ -173,7 +174,7 @@ pub fn print_parameter_explanations() {
     println!("    • --braille: Braille Unicode characters (2× vertical resolution)");
     println!("    • --quadrant: Quadrant blocks (2×2 subpixels per cell)");
 
-    println!("\n  --color-aa <off|subtle|strong> (default: auto)");
+    println!("\n  --color-aa <off|subtle|strong|noise> (default: auto)");
     println!("    Color anti-aliasing for subcell-shape charsets (braille,");
     println!("    quadrant, half-block, ascii). These render shape at higher");
     println!("    resolution than color, so thin diagonal veins staircase in");
@@ -182,7 +183,13 @@ pub fn print_parameter_explanations() {
     println!("    • off:    raw per-cell color (no blur)");
     println!("    • subtle: gentle weighted-center 3×3 blur");
     println!("    • strong: full 3×3 box blur");
+    println!("    • noise   adds a fixed pattern of gentle neighbor blends to strong AA");
     println!("    Auto = strong for braille, off otherwise. Toggle live with \".");
+
+    println!("\n  --kitty-dots");
+    println!("    Shade each Braille dot separately in truecolor live sessions.");
+    println!("    Uses Kitty graphics when detected on Unix. Otherwise keeps text output.");
+    println!("    Combine with --color-aa strong for smooth gradients.");
 
     println!("\n  --resolution <WxH> (default: 400x200)");
     println!("    Internal simulation grid size.");

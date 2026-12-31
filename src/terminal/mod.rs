@@ -46,6 +46,7 @@ pub mod detection;
 pub mod frame_buffer;
 /// Input handling (keyboard/mouse).
 pub mod input;
+mod kitty_dots;
 /// Terminal renderer with overlay support.
 pub mod renderer;
 /// Alternate screen buffer management.

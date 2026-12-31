@@ -469,6 +469,8 @@ pub enum InitMode {
     CentralBurst,
     /// Agents arranged in a circle.
     Circle,
+    /// Random positions and headings in a broad circular band.
+    Annulus,
     /// Agents distributed in a gradient pattern.
     Gradient,
     /// Agents start as a wave front.
@@ -490,9 +492,8 @@ pub enum InitMode {
 }
 
 impl InitMode {
-    /// Uniformly pick any init mode for non-structural presets. Structural modes
-    /// (`Constellation`, `FoodConstellation`) are excluded so they keep a stable
-    /// layout.
+    /// Uniformly pick an init mode for non-structural presets. Leave Annulus,
+    /// Constellation and FoodConstellation to presets that request their layout.
     ///
     /// `ALL` is hand-maintained. The `_guard` match below is exhaustive, so a new
     /// `InitMode` variant breaks compilation there until it is handled — a forced
@@ -516,6 +517,7 @@ impl InitMode {
                 InitMode::Random
                 | InitMode::CentralBurst
                 | InitMode::Circle
+                | InitMode::Annulus
                 | InitMode::Gradient
                 | InitMode::WaveFront
                 | InitMode::Spiral

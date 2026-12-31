@@ -198,12 +198,56 @@ forge, wane, gossamer, codex, tide, trademark, and bigbang. Palettes and charact
 the preset and can be cycled at runtime. Preset parameters are defined in
 `src/simulation/config.rs` and `src/preset_sim_defaults.rs`. Please note that a lot of them are WIP that is seeking feedback (from you!). Other than the five presets bound to `1`–`5`, which are the ones I actually use, I consider none of them to be "ready".
 
-Press `5` or run `tslime --preset bigbang` to watch the trails gather into a single ring.
-The Warm palette holds for 1.5 simulation seconds after the ring forms, then shifts
-at 15°/s and accelerates to 45°/s as the ring closes. The core brightens to
-white as it bursts, then the trails cool back to Warm over one simulation
-second. Press `o` to take manual control or use `--palette-shift 0`
-to keep the colors fixed.
+### BIGBANG
+
+<p align="center">
+  <img src="assets/demos/bigbang.gif" width="400" alt="Scattered trails gather into a golden ring, turn green, collapse to a white core and burst outward in four jets.">
+</p>
+
+Press `5` or run `tslime --preset bigbang`. Each fresh start scatters 10,000
+agents across a broad circular band. A single ring forms as they follow one
+another’s trails. On the default 400×200 grid, expect the first burst in about
+ten seconds at normal speed. The time between later bursts varies with the seed.
+
+Once a dominant ring holds for 1.5 simulation seconds, its hue shifts at
+15°/s and accelerates to 45°/s as the ring closes. The core brightens to
+white as it bursts, then the jets cool back to Warm over one simulation
+second. Small detached trails stay warm throughout. Press `o` to take manual
+control or use `--palette-shift 0` to keep the colors fixed.
+
+Use `--bigbang-ring-share PERCENT` to set how much of the visible trail a ring
+must contain before its colors can shift. The default is 90%. The detector
+weights samples by brightness and caps bright spots so they cannot dominate.
+
+```sh
+tslime --live --preset bigbang --bigbang-ring-share 60
+tslime --live --preset bigbang --bigbang-ring-share 0
+```
+
+Values from 0 to 100 are inclusive. At 0%, any broad, stable ring can qualify,
+even beside a heavier patch. The 1.5-second hold still applies. If several
+loops qualify, the heaviest one gets the effect and the others stay warm.
+During contraction, the minimum drops by 20 percentage points, down to zero.
+This setting only changes the color cue. It leaves the simulation and random
+seed selection alone.
+
+For smooth color within each Braille character, try the experimental
+`--kitty-dots` flag in Rex or another terminal with Kitty graphics support.
+
+```sh
+tslime --live --preset bigbang --colors true --color-aa strong --kitty-dots
+```
+
+The renderer keeps the lit dots and uses Oklab interpolation to color each
+one separately. It draws square dots, so the spacing may differ from the
+terminal font. The simulation grid, random seeds and ring selection stay
+unchanged. Sending images uses extra CPU and terminal bandwidth.
+
+The flag applies to interactive truecolor Braille on Unix. If the terminal
+doesn't confirm support at startup, tSlime keeps the regular text renderer.
+Omit the flag to use text alone. Press `"` to cycle color AA independently.
+The optional `--color-aa noise` mode uses a fixed pattern to blend brightness
+between adjacent cells and leaves dot positions intact.
 
 ## Experimental Features 
 

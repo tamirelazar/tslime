@@ -7,6 +7,13 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- BIGBANG (key `5`) starts agents in a broad annulus with a fresh seed. A
+  stable ring shifts hue as it contracts, flashes at the burst, and returns
+  to Warm as it disperses. Set `--bigbang-ring-share` from 0 to 100 to
+  change the minimum share of visible trail. The default is 90%. (#135, #137)
+- `--kitty-dots` interpolates color at each lit Braille dot in compatible
+  Unix terminals. The default stays text-based. `--color-aa noise` adds an
+  optional fixed pattern of brightness blends between neighboring cells.
 - `--border-ring bounce|repel` lines the simulation border with repelling
   obstacles so the growth keeps a margin from the edges. `bounce` tiles the
   border with circular obstacles agents ricochet off (`--border-ring-radius`,

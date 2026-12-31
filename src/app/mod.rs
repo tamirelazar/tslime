@@ -50,7 +50,7 @@ const REFERENCE_TIME_STEP: f32 = 1.0 / 30.0;
 /// Parameter explanations and help text.
 pub mod explanations;
 pub(crate) mod ring_shift;
-use ring_shift::RingShift;
+use ring_shift::{RingShift, RingTint};
 /// Interactive simulation runner.
 pub mod runner;
 
@@ -174,7 +174,7 @@ pub(crate) fn apply_render_config(
     // reset all re-resolve it here, deliberately overriding runtime key-cycling.
     // Buckets via the single source of truth shared with the dirty projection.
     rs.palette_shift_speed = crate::terminal::state::palette_shift_speed_of(r.hue_shift);
-    rs.ring_shift = r.ring_shift.then(RingShift::default);
+    rs.ring_shift = r.ring_share_percent.map(RingShift::new);
     rs.bigbang_step_fraction = 0.0;
 
     // Adaptive-brightness baseline (the runner rebuilds AdaptiveBrightness from this
@@ -1020,16 +1020,13 @@ pub fn print_mode(
 }
 
 /// Track the whole contraction even when output frames are far apart.
-fn advance_export(sim: &mut Simulation, steps: usize, shift: &mut Option<RingShift>) -> (f32, f32) {
+fn advance_export(sim: &mut Simulation, steps: usize, shift: &mut Option<RingShift>) {
     for _ in 0..steps {
         sim.update(1.0);
         if let Some(shift) = shift {
             shift.update(sim.trail_map(), REFERENCE_TIME_STEP);
         }
     }
-    shift
-        .as_ref()
-        .map_or((0.0, 0.0), |s| (s.hue, s.white_mix()))
 }
 
 /// Executes the "Capture Frames" mode.
@@ -1089,9 +1086,10 @@ pub fn capture_frames_mode(
         cells: Vec::new(),
     };
 
-    let mut shift = render.ring_shift.then(RingShift::default);
+    let mut shift = render.ring_share_percent.map(RingShift::new);
+    let mut tint = RingTint::default();
     for frame_idx in 0..args.frame_count {
-        let (hue, white_mix) = advance_export(sim, args.frame_skip, &mut shift);
+        advance_export(sim, args.frame_skip, &mut shift);
 
         let sim_width = sim.width();
         let sim_height = sim.height();
@@ -1147,6 +1145,7 @@ pub fn capture_frames_mode(
             None
         };
 
+        tint.update(shift.as_ref(), term_width, term_height);
         let mut buffer = FrameBuffer::from_downsampled(
             downsampled.cells(),
             term_width,
@@ -1157,7 +1156,7 @@ pub fn capture_frames_mode(
             args.reverse_palette,
             args.invert_palette,
             color_mode,
-            hue,
+            tint.view(0.0),
             args.dither_mode().unwrap_or(DitherMode::None),
             &mut None,
             intensity_mapping.as_ref(),
@@ -1182,7 +1181,6 @@ pub fn capture_frames_mode(
             temporal_accent,
             args.resolved_color_aa(&charset),
         );
-        buffer.whiten_trails(white_mix);
 
         if args.grid {
             let grid_style = args.grid_style.parse().unwrap_or(GridStyle::Cross);
@@ -1335,9 +1333,10 @@ pub fn export_gif_mode(
         cells: Vec::new(),
     };
 
-    let mut shift = render.ring_shift.then(RingShift::default);
+    let mut shift = render.ring_share_percent.map(RingShift::new);
+    let mut tint = RingTint::default();
     for frame_idx in 0..args.export_frames {
-        let (hue, white_mix) = advance_export(sim, frame_skip, &mut shift);
+        advance_export(sim, frame_skip, &mut shift);
 
         let sim_width = sim.width();
         let sim_height = sim.height();
@@ -1393,7 +1392,8 @@ pub fn export_gif_mode(
             None
         };
 
-        let mut buffer = FrameBuffer::from_downsampled(
+        tint.update(shift.as_ref(), term_width, term_height);
+        let buffer = FrameBuffer::from_downsampled(
             downsampled_frame.cells(),
             term_width,
             term_height,
@@ -1403,7 +1403,7 @@ pub fn export_gif_mode(
             args.reverse_palette,
             args.invert_palette,
             ColorMode::TrueColor,
-            hue,
+            tint.view(0.0),
             args.dither_mode().unwrap_or(DitherMode::None),
             &mut None,
             intensity_mapping.as_ref(),
@@ -1428,7 +1428,6 @@ pub fn export_gif_mode(
             temporal_accent,
             args.resolved_color_aa(&charset),
         );
-        buffer.whiten_trails(white_mix);
 
         let pixels = buffer.get_rgb_pixels();
         gif_exporter.add_frame_rgb(&pixels);
@@ -1519,9 +1518,10 @@ pub fn export_webm_mode(
         cells: Vec::new(),
     };
 
-    let mut shift = render.ring_shift.then(RingShift::default);
+    let mut shift = render.ring_share_percent.map(RingShift::new);
+    let mut tint = RingTint::default();
     for frame_idx in 0..args.export_frames {
-        let (hue, white_mix) = advance_export(sim, frame_skip, &mut shift);
+        advance_export(sim, frame_skip, &mut shift);
 
         let sim_width = sim.width();
         let sim_height = sim.height();
@@ -1577,7 +1577,8 @@ pub fn export_webm_mode(
             None
         };
 
-        let mut buffer = FrameBuffer::from_downsampled(
+        tint.update(shift.as_ref(), term_width, term_height);
+        let buffer = FrameBuffer::from_downsampled(
             downsampled_frame.cells(),
             term_width,
             term_height,
@@ -1587,7 +1588,7 @@ pub fn export_webm_mode(
             args.reverse_palette,
             args.invert_palette,
             ColorMode::TrueColor,
-            hue,
+            tint.view(0.0),
             args.dither_mode().unwrap_or(DitherMode::None),
             &mut None,
             intensity_mapping.as_ref(),
@@ -1612,7 +1613,6 @@ pub fn export_webm_mode(
             temporal_accent,
             args.resolved_color_aa(&Charset::Ascii),
         );
-        buffer.whiten_trails(white_mix);
 
         let pixels = buffer.get_rgb_pixels();
         webm_exporter
@@ -2074,7 +2074,7 @@ mod tests {
     fn bigbang_applies_cleanly_and_saves_automatic_or_manual_shift() {
         let (mut rs, mut renderer, mut sim, mut timer, mut grid, mut window, mut ds, mut aux) =
             apply_doubles();
-        let args = Args::parse_from(["tslime", "--preset", "bigbang"]);
+        let args = Args::parse_from(["tslime", "--preset", "bigbang", "--bigbang-ring-share", "0"]);
         let ov = crate::profile_overrides::ProfileOverrides::from_args(&args).unwrap();
         apply_overrides(
             &ov,
@@ -2114,9 +2114,10 @@ mod tests {
             );
             saved.resolve().unwrap().render
         };
-        assert!(saved_render(&rs).ring_shift);
+        rs.reset_ring_cycle();
+        assert_eq!(saved_render(&rs).ring_share_percent, Some(0));
         rs.cycle_palette_shift_speed();
-        assert!(!saved_render(&rs).ring_shift);
+        assert_eq!(saved_render(&rs).ring_share_percent, None);
         assert!(rs.is_dirty(sim.config(), Palette::Warm, Charset::Braille));
         rs.cycle_palette_shift_speed();
         assert_eq!(saved_render(&rs).hue_shift, 5.0);

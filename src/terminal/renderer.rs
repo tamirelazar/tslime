@@ -60,6 +60,11 @@ pub struct ChromeSnapshot {
 /// Maintains persistent state like error diffusion buffers and configuration.
 pub struct TerminalRenderer {
     stdout: Stdout,
+    dots: Option<super::kitty_dots::DotLayer>,
+    // One-shot. An immediate repaint in response to input should not wait again.
+    pub(crate) presentation_period: Option<std::time::Duration>,
+    pub(crate) presentation_wait: std::time::Duration,
+    last_presentation: Option<std::time::Instant>,
     width: usize,
     height: usize,
     palette: Palette,
@@ -68,7 +73,7 @@ pub struct TerminalRenderer {
     invert_palette: bool,
     color_mode: ColorMode,
     hue_shift: f32,
-    trail_whitening: f32,
+    pub(crate) ring_tint: crate::app::ring_shift::RingTint,
     dither_mode: DitherMode,
     intensity_mapping: Option<IntensityMapping>,
     error_diffusion: Option<ErrorDiffusion>,
@@ -125,6 +130,10 @@ impl TerminalRenderer {
     ) -> Self {
         Self {
             stdout: std::io::stdout(),
+            dots: None,
+            presentation_period: None,
+            presentation_wait: std::time::Duration::ZERO,
+            last_presentation: None,
             width,
             height,
             palette,
@@ -133,7 +142,7 @@ impl TerminalRenderer {
             invert_palette,
             color_mode,
             hue_shift: 0.0,
-            trail_whitening: 0.0,
+            ring_tint: Default::default(),
             dither_mode: DitherMode::None,
             intensity_mapping: None,
             error_diffusion: None,
@@ -299,10 +308,6 @@ impl TerminalRenderer {
         self.hue_shift = hue_shift;
     }
 
-    pub(crate) fn set_trail_whitening(&mut self, amount: f32) {
-        self.trail_whitening = amount;
-    }
-
     /// Update the character set used for rendering.
     pub fn set_charset(&mut self, charset: Charset) {
         self.charset = charset;
@@ -460,6 +465,51 @@ impl TerminalRenderer {
         &mut self.stdout
     }
 
+    pub(crate) fn enable_kitty_dots(&mut self) {
+        self.dots = super::kitty_dots::DotLayer::probe();
+    }
+
+    fn present(&mut self, mut buffer: FrameBuffer) -> io::Result<()> {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        let graphics = match &mut self.dots {
+            Some(layer) => layer.compose(
+                &mut buffer,
+                self.charset == Charset::Braille && self.color_mode == ColorMode::TrueColor,
+                self.window_layout.as_ref(),
+                self.ring_tint.view(self.hue_shift).mask,
+            )?,
+            None => "",
+        };
+        let period = self.presentation_period.take();
+        if period.is_none() && graphics.is_empty() {
+            self.last_presentation = None;
+            return execute!(self.stdout, &buffer);
+        }
+        // Complete encoding before waiting for the presentation deadline.
+        let bytes = buffer.build_frame_with_graphics(false, buffer.color_mode, graphics);
+        if let Some(period) = period {
+            let now = Instant::now();
+            let deadline = self
+                .last_presentation
+                .map_or(now, |prev| (prev + period).max(now));
+            self.last_presentation = Some(deadline);
+            while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+                if remaining <= Duration::from_millis(1) {
+                    std::thread::sleep(remaining);
+                    break;
+                }
+                std::thread::sleep(remaining.mul_f64(0.70));
+            }
+            self.presentation_wait = now.elapsed();
+        } else {
+            self.last_presentation = None;
+        }
+        let mut output = self.stdout.lock();
+        output.write_all(bytes.as_bytes())?;
+        output.flush()
+    }
+
     /// Render a frame to the terminal.
     pub fn render(
         &mut self,
@@ -495,7 +545,7 @@ impl TerminalRenderer {
                 self.reverse_palette,
                 self.invert_palette,
                 self.color_mode,
-                self.hue_shift,
+                self.ring_tint.view(self.hue_shift),
                 self.dither_mode,
                 &mut self.error_diffusion,
                 self.intensity_mapping.as_ref(),
@@ -532,7 +582,7 @@ impl TerminalRenderer {
                 self.reverse_palette,
                 self.invert_palette,
                 self.color_mode,
-                self.hue_shift,
+                self.ring_tint.view(self.hue_shift),
                 self.dither_mode,
                 &mut self.error_diffusion,
                 self.intensity_mapping.as_ref(),
@@ -558,7 +608,6 @@ impl TerminalRenderer {
                 self.color_aa,
             )
         };
-        buffer.whiten_trails(self.trail_whitening);
 
         if let Some(ref layout) = self.window_layout {
             use crate::render::window::FallbackMode;
@@ -580,7 +629,7 @@ impl TerminalRenderer {
             }
         }
 
-        execute!(self.stdout, &buffer)
+        self.present(buffer)
     }
 
     /// Composite one overlay panel onto `buf`: themed panel background, per-char
@@ -799,7 +848,7 @@ impl TerminalRenderer {
                 self.reverse_palette,
                 self.invert_palette,
                 self.color_mode,
-                self.hue_shift,
+                self.ring_tint.view(self.hue_shift),
                 self.dither_mode,
                 &mut self.error_diffusion,
                 self.intensity_mapping.as_ref(),
@@ -836,7 +885,7 @@ impl TerminalRenderer {
                 self.reverse_palette,
                 self.invert_palette,
                 self.color_mode,
-                self.hue_shift,
+                self.ring_tint.view(self.hue_shift),
                 self.dither_mode,
                 &mut self.error_diffusion,
                 self.intensity_mapping.as_ref(),
@@ -862,7 +911,6 @@ impl TerminalRenderer {
                 self.color_aa,
             )
         };
-        buffer.whiten_trails(self.trail_whitening);
 
         if let Some(fc) = pause_frame {
             buffer.apply_pause_effect(pause_style, fc, pause_pulse_draw_mode);
@@ -1210,7 +1258,7 @@ impl TerminalRenderer {
             }
         }
 
-        execute!(self.stdout, &buffer)
+        self.present(buffer)
     }
 
     /// Render a multi-species frame with text overlays.
@@ -1604,7 +1652,7 @@ impl TerminalRenderer {
             }
         }
 
-        execute!(self.stdout, &buffer)
+        self.present(buffer)
     }
 }
 

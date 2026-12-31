@@ -989,6 +989,9 @@ pub fn run_simulation(
         background_color_outer,
     );
     renderer.set_accent_color(accent_color);
+    if args.kitty_dots {
+        renderer.enable_kitty_dots();
+    }
     let dither_mode = args.dither_mode().unwrap_or(DitherMode::None);
     renderer.set_dither_mode(dither_mode);
     // Dither is dev-only for v0.1.0: runtime keys work only when it was
@@ -1758,12 +1761,12 @@ pub fn run_simulation(
             manual_hue %= 360.0;
         }
 
-        let (hue_offset, white_mix) = runtime_state
-            .ring_shift
-            .as_ref()
-            .map_or((manual_hue, 0.0), |s| (s.hue, s.white_mix()));
-        renderer.set_hue_shift(hue_offset);
-        renderer.set_trail_whitening(white_mix);
+        let paced = runtime_state.active_overrides.preset == Some(Preset::BigBang);
+        renderer.presentation_period = paced.then(|| timer.frame_period());
+        renderer.set_hue_shift(manual_hue);
+        renderer
+            .ring_tint
+            .update(runtime_state.ring_shift.as_ref(), render_w, render_h);
 
         // Build preset comparison overlay (Shift+1-7 keys)
         let preset_comparison_lines: Option<RenderedOverlay> = if runtime_state
@@ -1820,7 +1823,7 @@ pub fn run_simulation(
                 &current_palette,
                 runtime_state.reverse_palette,
                 runtime_state.invert_palette,
-                hue_offset,
+                manual_hue,
                 Some(&runtime_state.intensity_mapping),
             )
         });
@@ -2026,6 +2029,7 @@ pub fn run_simulation(
                     InitMode::Random => "Random",
                     InitMode::CentralBurst => "Central",
                     InitMode::Circle => "Circle",
+                    InitMode::Annulus => "Annulus",
                     InitMode::Gradient => "Gradient",
                     InitMode::WaveFront => "Wave",
                     InitMode::Spiral => "Spiral",
@@ -2388,6 +2392,9 @@ pub fn run_simulation(
         }
 
         timer.end_render();
+        if paced {
+            timer.presented(renderer.presentation_wait);
+        }
 
         let mut should_exit = false;
         let events = input_poller.drain_all_events()?;
@@ -3277,12 +3284,12 @@ pub fn run_simulation(
                             };
                             match save_frame_as_png(
                                 downsampled_frame.cells(),
-                                term_width as usize,
-                                term_height as usize,
+                                render_w,
+                                render_h,
                                 current_palette.clone(),
                                 runtime_state.reverse_palette,
                                 runtime_state.invert_palette,
-                                hue_offset,
+                                renderer.ring_tint.view(manual_hue),
                                 Some(&runtime_state.intensity_mapping),
                                 max_brightness.max(1.0),
                                 runtime_state.temporal_color,
@@ -3954,7 +3961,9 @@ pub fn run_simulation(
             timer.fps_adjusted_notification = false;
         }
 
-        timer.tick();
+        if !paced {
+            timer.tick();
+        }
     }
 
     if runtime_state.mouse_mode != MouseInteractionMode::Disabled {

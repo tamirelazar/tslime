@@ -220,8 +220,18 @@ impl From<Preset> for PresetSimDefaults {
             // deviation here, so a bare launch and `--preset organic` resolve identically.
             Preset::Organic => Self::default(),
             Preset::BigBang => Self {
-                // Preserve the saved f32 exactly so seeded trajectories agree.
-                diffusion_sigma: 2.199_999_8,
+                // Keep the jets mobile after collapse so the next ring can form.
+                preferred_init_mode: Some(InitMode::Annulus),
+                sensor_distance: 11.2,
+                step_size: 1.4,
+                diffusion_sigma: 2.91,
+                // Keep the wide ring visible with fewer agents per cell.
+                max_brightness: 32.0,
+                species_configs: vec![SpeciesConfig {
+                    count: 10_000,
+                    step_size: 1.4,
+                    ..Default::default()
+                }],
                 chrome_style: ChromeStyle::Fullscreen,
                 frame_matte_cols: 4,
                 frame_matte_rows: 1,
