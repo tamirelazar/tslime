@@ -68,7 +68,7 @@ pub struct TerminalRenderer {
     invert_palette: bool,
     color_mode: ColorMode,
     hue_shift: f32,
-    trail_whitening: f32,
+    pub(crate) ring_tint: crate::app::ring_shift::RingTint,
     dither_mode: DitherMode,
     intensity_mapping: Option<IntensityMapping>,
     error_diffusion: Option<ErrorDiffusion>,
@@ -133,7 +133,7 @@ impl TerminalRenderer {
             invert_palette,
             color_mode,
             hue_shift: 0.0,
-            trail_whitening: 0.0,
+            ring_tint: Default::default(),
             dither_mode: DitherMode::None,
             intensity_mapping: None,
             error_diffusion: None,
@@ -297,10 +297,6 @@ impl TerminalRenderer {
     /// Set the hue shift in degrees, applied to palette colors at render time.
     pub fn set_hue_shift(&mut self, hue_shift: f32) {
         self.hue_shift = hue_shift;
-    }
-
-    pub(crate) fn set_trail_whitening(&mut self, amount: f32) {
-        self.trail_whitening = amount;
     }
 
     /// Update the character set used for rendering.
@@ -495,7 +491,7 @@ impl TerminalRenderer {
                 self.reverse_palette,
                 self.invert_palette,
                 self.color_mode,
-                self.hue_shift,
+                self.ring_tint.view(self.hue_shift),
                 self.dither_mode,
                 &mut self.error_diffusion,
                 self.intensity_mapping.as_ref(),
@@ -532,7 +528,7 @@ impl TerminalRenderer {
                 self.reverse_palette,
                 self.invert_palette,
                 self.color_mode,
-                self.hue_shift,
+                self.ring_tint.view(self.hue_shift),
                 self.dither_mode,
                 &mut self.error_diffusion,
                 self.intensity_mapping.as_ref(),
@@ -558,7 +554,6 @@ impl TerminalRenderer {
                 self.color_aa,
             )
         };
-        buffer.whiten_trails(self.trail_whitening);
 
         if let Some(ref layout) = self.window_layout {
             use crate::render::window::FallbackMode;
@@ -799,7 +794,7 @@ impl TerminalRenderer {
                 self.reverse_palette,
                 self.invert_palette,
                 self.color_mode,
-                self.hue_shift,
+                self.ring_tint.view(self.hue_shift),
                 self.dither_mode,
                 &mut self.error_diffusion,
                 self.intensity_mapping.as_ref(),
@@ -836,7 +831,7 @@ impl TerminalRenderer {
                 self.reverse_palette,
                 self.invert_palette,
                 self.color_mode,
-                self.hue_shift,
+                self.ring_tint.view(self.hue_shift),
                 self.dither_mode,
                 &mut self.error_diffusion,
                 self.intensity_mapping.as_ref(),
@@ -862,7 +857,6 @@ impl TerminalRenderer {
                 self.color_aa,
             )
         };
-        buffer.whiten_trails(self.trail_whitening);
 
         if let Some(fc) = pause_frame {
             buffer.apply_pause_effect(pause_style, fc, pause_pulse_draw_mode);

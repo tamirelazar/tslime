@@ -209,11 +209,11 @@ agents across a broad circular band. A single ring forms as they follow one
 another’s trails. On the default 400×200 grid, expect the first burst in about
 ten seconds at normal speed. The time between later bursts varies with the seed.
 
-The Warm palette holds for 1.5 simulation seconds after the ring forms, then shifts
-at 15°/s and accelerates to 45°/s as the ring closes. The core brightens to
-white as it bursts, then the trails cool back to Warm over one simulation
-second. Press `o` to take manual control or use `--palette-shift 0`
-to keep the colors fixed.
+Once a dominant ring holds for 1.5 simulation seconds, its hue shifts at
+15°/s and accelerates to 45°/s as the ring closes. The core brightens to
+white as it bursts, then the jets cool back to Warm over one simulation
+second. Small detached trails stay warm throughout. Press `o` to take manual
+control or use `--palette-shift 0` to keep the colors fixed.
 
 ## Experimental Features 
 

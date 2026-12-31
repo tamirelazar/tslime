@@ -270,6 +270,16 @@ impl RgbColor {
         }
     }
 
+    /// Desaturate toward white without lighting up dim trails or black.
+    #[cfg(feature = "terminal")]
+    pub(crate) fn whiten(self, amount: f32) -> Self {
+        if amount <= 0.0 {
+            return self;
+        }
+        let peak = self.r.max(self.g).max(self.b);
+        self.blend(&Self::new(peak, peak, peak), amount)
+    }
+
     /// Blends this color with another color using the given factor.
     ///
     /// Factor of 0.0 returns self, 1.0 returns other, 0.5 returns average.
@@ -280,6 +290,38 @@ impl RgbColor {
             r: (self.r as f32 * inv + other.r as f32 * factor) as u8,
             g: (self.g as f32 * inv + other.g as f32 * factor) as u8,
             b: (self.b as f32 * inv + other.b as f32 * factor) as u8,
+        }
+    }
+}
+
+/// Hue and flash for the trail cells of a frame. A plain hue in degrees
+/// applies uniformly, as for manual palette rotation.
+#[cfg(feature = "terminal")]
+#[derive(Clone, Copy)]
+pub struct TrailTint<'a> {
+    pub(crate) hue: f32,
+    pub(crate) white: f32,
+    pub(crate) mask: &'a [bool],
+}
+
+#[cfg(feature = "terminal")]
+impl From<f32> for TrailTint<'_> {
+    fn from(hue: f32) -> Self {
+        Self {
+            hue,
+            white: 0.0,
+            mask: &[],
+        }
+    }
+}
+
+#[cfg(feature = "terminal")]
+impl TrailTint<'_> {
+    pub(crate) fn at(self, index: usize) -> (f32, f32) {
+        if self.mask.is_empty() || self.mask.get(index) == Some(&true) {
+            (self.hue, self.white)
+        } else {
+            (0.0, 0.0)
         }
     }
 }

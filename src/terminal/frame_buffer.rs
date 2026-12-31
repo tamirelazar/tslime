@@ -89,25 +89,6 @@ pub struct FrameBuffer {
 }
 
 impl FrameBuffer {
-    /// Bring the trail toward white at its existing peak channel intensity.
-    /// Black stays black, and backgrounds and later overlays are unaffected.
-    pub(crate) fn whiten_trails(&mut self, amount: f32) {
-        if amount <= 0.0 {
-            return;
-        }
-        let whiten = |color: RgbColor| {
-            let peak = color.r.max(color.g).max(color.b);
-            color.blend(&RgbColor::new(peak, peak, peak), amount)
-        };
-        for cell in &mut self.cells {
-            if let Some(rgb) = &mut cell.fg_color_rgb {
-                *rgb = whiten(*rgb);
-            } else if let Some(index) = &mut cell.fg_color_256 {
-                *index = palette::rgb_to_256(whiten(palette::ANSI_256_TO_RGB[*index as usize]));
-            }
-        }
-    }
-
     /// Get the width of the frame buffer.
     pub fn width(&self) -> usize {
         self.width
@@ -627,7 +608,7 @@ impl FrameBuffer {
     /// This is the main method for converting simulation state into renderable cells.
     /// It handles color mapping, character selection, dithering, and multi-species blending.
     #[allow(clippy::too_many_arguments)]
-    pub fn from_downsampled(
+    pub fn from_downsampled<'a>(
         downsampled: &[DownsampleCell],
         width: usize,
         height: usize,
@@ -637,7 +618,7 @@ impl FrameBuffer {
         reverse_palette: bool,
         invert_palette: bool,
         color_mode: ColorMode,
-        hue_shift: f32,
+        hue_shift: impl Into<palette::TrailTint<'a>>,
         dither_mode: DitherMode,
         error_diffusion: &mut Option<ErrorDiffusion>,
         intensity_mapping: Option<&IntensityMapping>,
@@ -662,6 +643,7 @@ impl FrameBuffer {
         temporal_accent: Option<palette::RgbColor>,
         aa_strength: crate::render::antialiasing::AaStrength,
     ) -> Self {
+        let tint = hue_shift.into();
         let mut buffer = Self::new(width, height, color_mode, background_color);
         buffer.species_colors_enabled = species_colors_enabled;
         buffer.ascii_contrast = ascii_contrast;
@@ -739,6 +721,7 @@ impl FrameBuffer {
                 0.0
             };
 
+            let (hue_shift, white) = tint.at(idx);
             // Per-cell hue shift and brightness boost from aux data
             let (cell_hue_shift, cell_signed_diff) = if let Some(aux) = aux_frame {
                 let aux_cell = &aux.cells[idx.min(aux.cells.len().saturating_sub(1))];
@@ -797,7 +780,7 @@ impl FrameBuffer {
                 0.0
             };
 
-            let cell = buffer.create_cell(
+            let mut cell = buffer.create_cell(
                 x,
                 y,
                 top_brightness,
@@ -822,6 +805,19 @@ impl FrameBuffer {
                 glyph,
                 temporal_accent,
             );
+            // Apply the same selection to the flash, before window placement
+            // and overlays. Indexed cells use a direct palette lookup above.
+            if !tint.mask.is_empty() {
+                if let Some(rgb) = &mut cell.fg_color_rgb {
+                    *rgb = rgb.whiten(white);
+                } else if let Some(index) = &mut cell.fg_color_256 {
+                    if hue_shift != 0.0 || white > 0.0 {
+                        let hsv = palette::rgb_to_hsv(palette::ANSI_256_TO_RGB[*index as usize]);
+                        let rgb = palette::hsv_to_rgb(palette::rotate_hue(hsv, hue_shift));
+                        *index = palette::rgb_to_256(rgb.whiten(white));
+                    }
+                }
+            }
             buffer.set_cell(x, y, cell);
         }
 
@@ -853,7 +849,7 @@ impl FrameBuffer {
     /// (fullscreen and edge-hug), the outer zone has no area and its colour is
     /// silently unused.
     #[allow(clippy::too_many_arguments)]
-    pub fn from_downsampled_at(
+    pub fn from_downsampled_at<'a>(
         downsampled: &[DownsampleCell],
         sim_w: usize,
         sim_h: usize,
@@ -868,7 +864,7 @@ impl FrameBuffer {
         reverse_palette: bool,
         invert_palette: bool,
         color_mode: ColorMode,
-        hue_shift: f32,
+        hue_shift: impl Into<palette::TrailTint<'a>>,
         dither_mode: DitherMode,
         error_diffusion: &mut Option<ErrorDiffusion>,
         intensity_mapping: Option<&IntensityMapping>,
@@ -2714,25 +2710,92 @@ mod tests {
     use super::*;
 
     #[test]
-    fn peak_white_hides_the_hue_change_without_lighting_the_background() {
-        let mut buffer = FrameBuffer::new(3, 1, ColorMode::TrueColor, None);
+    fn only_selected_trail_cells_shift_and_flash_inside_the_viewport() {
+        let cells = [DownsampleCell {
+            top: 0.6,
+            bottom: 0.6,
+            ..Default::default()
+        }; 2];
         let bg = RgbColor::new(3, 4, 5);
-        for (x, color) in [
-            RgbColor::new(10, 170, 200),
-            RgbColor::new(200, 65, 0),
-            RgbColor::new(0, 0, 0),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            buffer.set_cell(x, 0, Cell::new('⣿').with_fg(color).with_bg(bg));
+        for mode in [ColorMode::TrueColor, ColorMode::Bits256] {
+            let render = |hue, white| {
+                let tint = palette::TrailTint {
+                    hue,
+                    white,
+                    mask: &[true, false],
+                };
+                FrameBuffer::from_downsampled_at(
+                    &cells,
+                    2,
+                    1,
+                    4,
+                    3,
+                    1,
+                    1,
+                    (0, 0, 4, 3),
+                    1.0,
+                    Palette::Warm,
+                    Charset::HalfBlock,
+                    false,
+                    false,
+                    mode,
+                    tint,
+                    DitherMode::None,
+                    &mut None,
+                    None,
+                    false,
+                    None,
+                    Some(bg),
+                    None,
+                    1.5,
+                    None,
+                    false,
+                    false,
+                    60.0,
+                    1.0,
+                    0.5,
+                    false,
+                    0.3,
+                    TrailAgeMode::Bidirectional,
+                    false,
+                    0.0,
+                    palette::TemporalMode::Hue,
+                    palette::PaletteCycle::default(),
+                    charset::GlyphConfig::default(),
+                    None,
+                    crate::render::antialiasing::AaStrength::Off,
+                )
+            };
+            let warm = render(0.0, 0.0);
+            let shifted = render(120.0, 0.0);
+            let flash = render(0.0, 1.0);
+            let color = |buffer: &FrameBuffer, x| {
+                let cell = buffer.get_cell(x, 1);
+                cell.fg_color_rgb.unwrap_or_else(|| {
+                    palette::ANSI_256_TO_RGB[cell.fg_color_256.unwrap() as usize]
+                })
+            };
+            assert_ne!(color(&shifted, 1), color(&warm, 1));
+            let peak = color(&flash, 1);
+            assert_eq!((peak.r, peak.g), (peak.b, peak.b));
+            assert!(peak.r > 0);
+            for frame in [&shifted, &flash] {
+                assert_eq!(color(frame, 2), color(&warm, 2));
+                assert_eq!(
+                    frame.get_cell(1, 1).bg_color_rgb,
+                    warm.get_cell(1, 1).bg_color_rgb
+                );
+                assert_eq!(
+                    frame.get_cell(1, 1).bg_color_256,
+                    warm.get_cell(1, 1).bg_color_256
+                );
+            }
         }
-        buffer.whiten_trails(1.0);
+        assert_eq!(RgbColor::new(0, 0, 0).whiten(1.0), RgbColor::new(0, 0, 0));
         assert_eq!(
-            buffer.get_rgb_pixels(),
-            [200, 200, 200, 200, 200, 200, 0, 0, 0]
+            RgbColor::new(10, 170, 200).whiten(1.0),
+            RgbColor::new(200, 200, 200)
         );
-        assert_eq!(buffer.get_cell(0, 0).bg_color_rgb, Some(bg));
     }
 
     #[test]
