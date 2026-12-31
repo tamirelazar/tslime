@@ -121,6 +121,9 @@ pub struct ProfileOverrides {
     pub color_aa: Option<AaStrength>,
     /// CLI `--palette-shift` (maps to hue_shift). `None` falls through to preset art.
     pub hue_shift: Option<f32>,
+    /// Percentage override for BIGBANG's automatic palette shift.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bigbang_ring_share: Option<u8>,
     /// CLI `--normalize` (adaptive-brightness). `None` (CLI absent) falls through to
     /// preset art so a preset can default it ON; `Some(true)` forces it on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -407,6 +410,7 @@ impl ProfileOverrides {
             charset: args.charset_parsed().ok().flatten(),
             color_aa: args.color_aa,
             hue_shift: args.palette_shift,
+            bigbang_ring_share: args.bigbang_ring_share,
             // None-on-absent: emitting Some(false) would shadow a preset's
             // default-ON. `capture_overrides` serializes the explicit live value.
             auto_normalize: if args.auto_normalize {
@@ -897,13 +901,20 @@ impl ProfileOverrides {
             .or(art.color_aa)
             .unwrap_or(crate::config_defaults::DEFAULT_COLOR_AA[charset_index]);
         let hue_shift = self.hue_shift.unwrap_or(art.hue_shift);
+        if self.bigbang_ring_share.is_some_and(|share| share > 100) {
+            return Err("BIGBANG ring share must be between 0 and 100".into());
+        }
+        let ring_share_percent = art
+            .ring_share_percent
+            .filter(|_| self.hue_shift.is_none())
+            .map(|default| self.bigbang_ring_share.unwrap_or(default));
         let auto_normalize = self.auto_normalize.or(art.auto_normalize).unwrap_or(false);
         Ok(ResolvedRenderConfig {
             palette,
             charset,
             color_aa,
             hue_shift,
-            ring_shift: art.ring_shift && self.hue_shift.is_none(),
+            ring_share_percent,
             auto_normalize,
             intensity_mapping: art.intensity_mapping,
             palette_cycle: art.palette_cycle,
@@ -1429,10 +1440,50 @@ mod tests {
     }
 
     #[test]
+    fn bigbang_ring_share_is_a_percentage_only_for_automatic_rings() {
+        assert_eq!(
+            resolve(&["--preset", "bigbang"]).render.ring_share_percent,
+            Some(90)
+        );
+        for (value, expected) in [("0", 0), ("0%", 0), ("64", 64), ("100%", 100)] {
+            let profile = resolve(&["--preset", "bigbang", "--bigbang-ring-share", value]);
+            assert_eq!(profile.render.ring_share_percent, Some(expected));
+        }
+        for value in ["-1", "101", "0.9", "nan", "10%%"] {
+            assert!(Args::try_parse_from(["tslime", "--bigbang-ring-share", value]).is_err());
+        }
+        assert_eq!(
+            resolve(&["--preset", "organic", "--bigbang-ring-share", "0"])
+                .render
+                .ring_share_percent,
+            None
+        );
+        assert_eq!(
+            resolve(&[
+                "--preset",
+                "bigbang",
+                "--palette-shift",
+                "0",
+                "--bigbang-ring-share",
+                "0"
+            ])
+            .render
+            .ring_share_percent,
+            None
+        );
+        assert!(ProfileOverrides {
+            bigbang_ring_share: Some(101),
+            ..Default::default()
+        }
+        .resolve()
+        .is_err());
+    }
+
+    #[test]
     fn explicit_shift_including_zero_overrides_bigbang_cycle() {
         for speed in ["0", "15"] {
             let profile = resolve(&["--preset", "BIGBANG", "--palette-shift", speed]);
-            assert!(!profile.render.ring_shift);
+            assert_eq!(profile.render.ring_share_percent, None);
             assert_eq!(profile.render.hue_shift, speed.parse::<f32>().unwrap());
         }
     }
@@ -2042,6 +2093,7 @@ mod tests {
             (AaStrength::Off, "off"),
             (AaStrength::Subtle, "subtle"),
             (AaStrength::Strong, "strong"),
+            (AaStrength::Noise, "noise"),
         ] {
             let o = ProfileOverrides {
                 color_aa: Some(variant),

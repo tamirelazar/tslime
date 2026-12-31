@@ -184,6 +184,7 @@ pub fn capture_overrides(
         palette: Some(palette),
         charset: Some(charset),
         color_aa,
+        bigbang_ring_share: rs.active_overrides.bigbang_ring_share.filter(|_| bigbang),
         hue_shift: (bigbang && rs.ring_shift.is_none())
             .then(|| rs.palette_shift_speed.degrees_per_second()),
         // Serialize the explicit live value for dirty parity: a clean

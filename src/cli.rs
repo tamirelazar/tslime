@@ -612,6 +612,16 @@ impl FromStr for crate::render::charset::GlyphSelection {
     }
 }
 
+fn parse_ring_share(value: &str) -> Result<u8, String> {
+    value
+        .strip_suffix('%')
+        .unwrap_or(value)
+        .parse::<u8>()
+        .ok()
+        .filter(|&n| n <= 100)
+        .ok_or_else(|| "expected a whole percentage from 0 to 100".to_string())
+}
+
 #[derive(Parser, Debug, Clone)]
 #[command(name = "tslime")]
 #[command(about = "Terminal physarum simulation screensaver", long_about = None)]
@@ -1187,6 +1197,15 @@ pub struct Args {
     )]
     /// Palette hue shift speed (degrees/sec). None = use per-preset default or 0.
     pub palette_shift: Option<f32>,
+
+    #[arg(
+        long = "bigbang-ring-share",
+        value_name = "PERCENT",
+        value_parser = parse_ring_share,
+        help = "Minimum share of visible trail for BIGBANG's automatic shift (0–100, default 90). Use 0 for any stable ring."
+    )]
+    /// Minimum weighted trail percentage for a stable BIGBANG ring.
+    pub bigbang_ring_share: Option<u8>,
 
     #[arg(
         long = "intensity-mapping",
@@ -1851,10 +1870,14 @@ pub struct Args {
     #[arg(
         long = "color-aa",
         value_name = "MODE",
-        help = "Color anti-aliasing for subcell charsets: off | subtle | strong (default: auto — strong for braille, off otherwise)"
+        help = "Color anti-aliasing for subcell charsets (off | subtle | strong | noise). Noise uses a fixed pattern. Defaults follow the preset and charset."
     )]
     /// Color anti-aliasing mode for subcell charsets.
     pub color_aa: Option<crate::render::antialiasing::AaStrength>,
+
+    /// Interpolate truecolor Braille per dot using Kitty graphics in supported live terminals.
+    #[arg(long)]
+    pub kitty_dots: bool,
 
     #[arg(
         long = "bg-color",
@@ -2450,6 +2473,7 @@ impl Default for Args {
             reverse_palette: false,
             invert_palette: false,
             palette_shift: None,
+            bigbang_ring_share: None,
             intensity_mapping: None,
             intensity_mapping_base: intensity::DEFAULT_LOG_BASE,
             intensity_mapping_gamma: 2.2,
@@ -2529,6 +2553,7 @@ impl Default for Args {
             #[cfg(feature = "audio")]
             choir_volume: 0.5,
             color_aa: None,
+            kitty_dots: false,
             bg_color: None,
             bg_color_inner: None,
             bg_color_outer: None,

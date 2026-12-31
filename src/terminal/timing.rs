@@ -286,7 +286,7 @@ impl FrameTimer {
 
     /// How long one frame should take: whichever of `--fps` and the `--time`
     /// floor (`frame_delay`) asks for the slower loop.
-    fn frame_period(&self) -> Duration {
+    pub(crate) fn frame_period(&self) -> Duration {
         let from_fps = Duration::from_secs_f64(1.0 / self.target_fps.max(1) as f64);
         from_fps.max(self.frame_delay)
     }
@@ -309,6 +309,15 @@ impl FrameTimer {
         };
         self.frame_deadline = Some(deadline);
         deadline
+    }
+
+    /// A frame scheduled at the output boundary has already waited.
+    pub(crate) fn presented(&mut self, waited: Duration) {
+        // Exclude deliberate sleep from --verbose render time, and start
+        // a fresh schedule when switching back to a normally timed preset.
+        self.render_duration = self.render_duration.saturating_sub(waited);
+        self.frame_deadline = None;
+        self.frame_count += 1;
     }
 
     /// Sleep until the next frame is due, maintaining the target frame rate.
@@ -568,6 +577,17 @@ mod tests {
             "paced {measured:.2} fps against a target of {target_fps} — \
              the loop is not honouring --fps"
         );
+    }
+
+    #[test]
+    fn paced_output_counts_once_and_excludes_the_wait_from_render_time() {
+        let mut timer = FrameTimer::default();
+        timer.schedule_next_frame(Instant::now());
+        timer.render_duration = Duration::from_millis(32);
+        timer.presented(Duration::from_millis(26));
+        assert_eq!(timer.frame_count(), 1);
+        assert_eq!(timer.render_duration(), Duration::from_millis(6));
+        assert_eq!(timer.frame_deadline, None);
     }
 
     #[test]

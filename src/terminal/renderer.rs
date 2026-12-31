@@ -60,6 +60,11 @@ pub struct ChromeSnapshot {
 /// Maintains persistent state like error diffusion buffers and configuration.
 pub struct TerminalRenderer {
     stdout: Stdout,
+    dots: Option<super::kitty_dots::DotLayer>,
+    // One-shot. An immediate repaint in response to input should not wait again.
+    pub(crate) presentation_period: Option<std::time::Duration>,
+    pub(crate) presentation_wait: std::time::Duration,
+    last_presentation: Option<std::time::Instant>,
     width: usize,
     height: usize,
     palette: Palette,
@@ -125,6 +130,10 @@ impl TerminalRenderer {
     ) -> Self {
         Self {
             stdout: std::io::stdout(),
+            dots: None,
+            presentation_period: None,
+            presentation_wait: std::time::Duration::ZERO,
+            last_presentation: None,
             width,
             height,
             palette,
@@ -456,6 +465,51 @@ impl TerminalRenderer {
         &mut self.stdout
     }
 
+    pub(crate) fn enable_kitty_dots(&mut self) {
+        self.dots = super::kitty_dots::DotLayer::probe();
+    }
+
+    fn present(&mut self, mut buffer: FrameBuffer) -> io::Result<()> {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        let graphics = match &mut self.dots {
+            Some(layer) => layer.compose(
+                &mut buffer,
+                self.charset == Charset::Braille && self.color_mode == ColorMode::TrueColor,
+                self.window_layout.as_ref(),
+                self.ring_tint.view(self.hue_shift).mask,
+            )?,
+            None => "",
+        };
+        let period = self.presentation_period.take();
+        if period.is_none() && graphics.is_empty() {
+            self.last_presentation = None;
+            return execute!(self.stdout, &buffer);
+        }
+        // Complete encoding before waiting for the presentation deadline.
+        let bytes = buffer.build_frame_with_graphics(false, buffer.color_mode, graphics);
+        if let Some(period) = period {
+            let now = Instant::now();
+            let deadline = self
+                .last_presentation
+                .map_or(now, |prev| (prev + period).max(now));
+            self.last_presentation = Some(deadline);
+            while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+                if remaining <= Duration::from_millis(1) {
+                    std::thread::sleep(remaining);
+                    break;
+                }
+                std::thread::sleep(remaining.mul_f64(0.70));
+            }
+            self.presentation_wait = now.elapsed();
+        } else {
+            self.last_presentation = None;
+        }
+        let mut output = self.stdout.lock();
+        output.write_all(bytes.as_bytes())?;
+        output.flush()
+    }
+
     /// Render a frame to the terminal.
     pub fn render(
         &mut self,
@@ -575,7 +629,7 @@ impl TerminalRenderer {
             }
         }
 
-        execute!(self.stdout, &buffer)
+        self.present(buffer)
     }
 
     /// Composite one overlay panel onto `buf`: themed panel background, per-char
@@ -1204,7 +1258,7 @@ impl TerminalRenderer {
             }
         }
 
-        execute!(self.stdout, &buffer)
+        self.present(buffer)
     }
 
     /// Render a multi-species frame with text overlays.
@@ -1598,7 +1652,7 @@ impl TerminalRenderer {
             }
         }
 
-        execute!(self.stdout, &buffer)
+        self.present(buffer)
     }
 }
 

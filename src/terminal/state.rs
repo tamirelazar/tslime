@@ -1739,7 +1739,7 @@ impl RuntimeState {
     pub(crate) fn reset_ring_cycle(&mut self) {
         self.bigbang_step_fraction = 0.0;
         if let Some(shift) = &mut self.ring_shift {
-            *shift = Default::default();
+            shift.reset();
         }
     }
 

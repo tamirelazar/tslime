@@ -989,6 +989,9 @@ pub fn run_simulation(
         background_color_outer,
     );
     renderer.set_accent_color(accent_color);
+    if args.kitty_dots {
+        renderer.enable_kitty_dots();
+    }
     let dither_mode = args.dither_mode().unwrap_or(DitherMode::None);
     renderer.set_dither_mode(dither_mode);
     // Dither is dev-only for v0.1.0: runtime keys work only when it was
@@ -1758,6 +1761,8 @@ pub fn run_simulation(
             manual_hue %= 360.0;
         }
 
+        let paced = runtime_state.active_overrides.preset == Some(Preset::BigBang);
+        renderer.presentation_period = paced.then(|| timer.frame_period());
         renderer.set_hue_shift(manual_hue);
         renderer
             .ring_tint
@@ -2387,6 +2392,9 @@ pub fn run_simulation(
         }
 
         timer.end_render();
+        if paced {
+            timer.presented(renderer.presentation_wait);
+        }
 
         let mut should_exit = false;
         let events = input_poller.drain_all_events()?;
@@ -3953,7 +3961,9 @@ pub fn run_simulation(
             timer.fps_adjusted_notification = false;
         }
 
-        timer.tick();
+        if !paced {
+            timer.tick();
+        }
     }
 
     if runtime_state.mouse_mode != MouseInteractionMode::Disabled {

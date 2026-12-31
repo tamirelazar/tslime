@@ -4,9 +4,9 @@
 use crate::simulation::trail_map::TrailMap;
 use crate::terminal::state::PaletteShiftSpeed;
 
-// Only a small minority of the visible trail may sit outside the loop.
-const MIN_RING_SHARE: f32 = 0.9;
-const MIN_CONTRACTING_SHARE: f32 = 0.7;
+// A contracting ring occupies fewer samples. Keep the original 90 → 70
+// margin, but never impose a second minimum when the user selects zero.
+const CONTRACTION_MARGIN: u8 = 20;
 const LOST_SECONDS: f32 = 0.75;
 const HOLD_SECONDS: f32 = 1.5;
 // Radii in simulation cells. With BIGBANG's sensor distance and diffusion,
@@ -21,8 +21,10 @@ fn smoothstep(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct RingShift {
+    min_share_percent: u8,
+    tracked: Option<Ring>,
     footprint: Footprint,
     held: f32,
     lost: f32,
@@ -32,10 +34,24 @@ pub(crate) struct RingShift {
 }
 
 impl RingShift {
-    fn reset(&mut self) {
+    pub(crate) fn new(min_share_percent: u8) -> Self {
+        Self {
+            min_share_percent,
+            tracked: None,
+            footprint: Footprint::default(),
+            held: 0.0,
+            lost: 0.0,
+            smallest_radius: None,
+            burst_elapsed: 0.0,
+            hue: 0.0,
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.footprint.queue.clear();
         *self = Self {
             footprint: std::mem::take(&mut self.footprint),
-            ..Self::default()
+            ..Self::new(self.min_share_percent)
         };
     }
 
@@ -65,39 +81,37 @@ impl RingShift {
     /// Advance once per simulation step, including steps between exported frames.
     pub(crate) fn update(&mut self, trail: &TrailMap, mut dt: f32) {
         let follow_jets = self.smallest_radius.is_some_and(|r| r <= RAMP_END);
-        let share = self.footprint.select(trail, follow_jets);
+        let total = self.footprint.sample(trail, follow_jets);
         if self.burst_elapsed > 0.0 {
             self.advance_burst(dt);
             return;
         }
-        if self.held < HOLD_SECONDS && share < MIN_RING_SHARE {
-            self.held = 0.0;
-            return;
-        }
-        // The contracting ring covers fewer samples as it gets brighter.
-        // Once armed, keep tracking it while it still has a clear majority.
-        if !follow_jets && share < MIN_CONTRACTING_SHARE {
-            // Don't mistake a split into two arcs for a sudden collapse
-            // or transfer the color to an unrelated patch.
-            self.footprint.queue.clear();
+
+        let gathering = self.held < HOLD_SECONDS;
+        let ring = if follow_jets {
+            // The core can split. Its reachable samples now count together.
+            Ring::measure(&self.footprint, &self.footprint.queue)
+        } else {
+            let threshold = if gathering {
+                self.min_share_percent
+            } else {
+                self.min_share_percent.saturating_sub(CONTRACTION_MARGIN)
+            };
+            self.footprint
+                .select_ring(total, threshold, gathering, self.tracked)
+        };
+        let Some(ring) = ring else {
+            // A broken loop cancels the hold. During contraction allow a
+            // brief gap without transferring the tint to another patch.
             self.lost += dt;
-            if self.lost >= LOST_SECONDS {
+            if gathering || follow_jets || self.lost >= LOST_SECONDS {
                 self.reset();
             }
             return;
-        }
-        let Some(ring) = Ring::measure(&self.footprint) else {
-            self.reset();
-            return;
         };
+        self.tracked = Some(ring);
 
-        if self.held < HOLD_SECONDS {
-            // Require a broad, continuous loop for the whole hold. Two opposing
-            // jets can have a very tight radius but leave empty angular sectors.
-            if ring.radius < RAMP_START || ring.thickness >= 8.0 || ring.coverage <= 0.25 {
-                self.held = 0.0;
-                return;
-            }
+        if gathering {
             self.held += dt;
             if self.held <= HOLD_SECONDS {
                 return;
@@ -195,7 +209,7 @@ struct Footprint {
 }
 
 impl Footprint {
-    fn select(&mut self, trail: &TrailMap, follow_jets: bool) -> f32 {
+    fn sample(&mut self, trail: &TrailMap, follow_jets: bool) -> f64 {
         let stride = (trail.width() + 1) / 2 + 2;
         let len = stride * ((trail.height() + 1) / 2 + 2);
         if (self.width, self.height) != (trail.width(), trail.height()) {
@@ -240,27 +254,34 @@ impl Footprint {
                 } else {
                     self.weights[i] = weight;
                     if weight >= 1.0 {
-                        total += weight;
+                        // Sum in f64 so a complete ring clears 100% even
+                        // when the flood fill visits samples in a different order.
+                        total += f64::from(weight);
                     }
                 }
             }
         }
 
-        if follow_jets {
-            // All reachable jets count together once the ring has closed.
-            return 1.0;
-        }
-        self.select_largest(total)
+        total
     }
 
-    fn select_largest(&mut self, total: f32) -> f32 {
+    /// Prefer the heaviest eligible loop. At low thresholds a heavier patch
+    /// might be a streak, so test geometry before choosing the winner.
+    fn select_ring(
+        &mut self,
+        total: f64,
+        threshold: u8,
+        gathering: bool,
+        tracked: Option<Ring>,
+    ) -> Option<Ring> {
+        if total == 0.0 {
+            return None;
+        }
         let stride = self.stride;
         let len = self.weights.len();
-        if total == 0.0 {
-            return 0.0;
-        }
-        let mut largest = 0..0;
-        let mut largest_weight = 0.0;
+        let mut selected = 0..0;
+        let mut best_score = f64::NEG_INFINITY;
+        let mut best_ring = None;
         for seed in stride..len - stride {
             if self.weights[seed] <= 0.0 {
                 continue;
@@ -275,7 +296,7 @@ impl Footprint {
                 let i = self.queue[pos];
                 pos += 1;
                 if self.weights[i] <= -1.0 {
-                    weight -= self.weights[i];
+                    weight -= f64::from(self.weights[i]);
                 }
                 for j in [
                     i - stride - 1,
@@ -293,18 +314,47 @@ impl Footprint {
                     }
                 }
             }
-            if weight > largest_weight {
-                largest = start..self.queue.len();
-                largest_weight = weight;
+            if weight == 0.0 || weight * 100.0 < total * f64::from(threshold) {
+                continue;
+            }
+            let indices = &self.queue[start..];
+            // During the hold each sector needs at least one bright sample.
+            if gathering && indices.len() < SECTORS {
+                continue;
+            }
+            let Some(ring) = Ring::measure(self, indices) else {
+                continue;
+            };
+            if gathering && !ring.is_loop() {
+                continue;
+            }
+            // Pick by weight only on acquisition. A second loop can
+            // outweigh the first as it contracts, even at the same center.
+            let score = if let Some(previous) = tracked {
+                let Some(distance) = ring.distance_from(previous, gathering) else {
+                    continue;
+                };
+                -f64::from(distance)
+            } else {
+                weight
+            };
+            if score > best_score {
+                selected = start..self.queue.len();
+                best_score = score;
+                best_ring = Some(ring);
             }
         }
-        self.queue.copy_within(largest.clone(), 0);
-        self.queue.truncate(largest.len());
-        largest_weight / total
+        self.queue.copy_within(selected.clone(), 0);
+        self.queue.truncate(selected.len());
+        best_ring
     }
 }
 
+const SECTORS: usize = 24;
+
+#[derive(Clone, Copy, Debug)]
 struct Ring {
+    center: (f32, f32),
     radius: f32,
     /// Within-sector standard deviation of the trail radius, in cells.
     thickness: f32,
@@ -313,9 +363,25 @@ struct Ring {
 }
 
 impl Ring {
-    fn measure(footprint: &Footprint) -> Option<Self> {
-        let samples = footprint
-            .queue
+    fn is_loop(self) -> bool {
+        self.radius >= RAMP_START && self.thickness < 8.0 && self.coverage > 0.25
+    }
+
+    // Separate loops must not pool their hold time or steal a contraction.
+    // Allow the radius to fall rapidly once the hold has completed.
+    fn distance_from(self, previous: Self, gathering: bool) -> Option<f32> {
+        let dx = self.center.0 - previous.center.0;
+        let dy = self.center.1 - previous.center.1;
+        let dr = self.radius - previous.radius;
+        let offset_sq = dx * dx + dy * dy;
+        if offset_sq > (previous.radius * 0.5).powi(2) || dr > 8.0 || (gathering && dr < -8.0) {
+            return None;
+        }
+        Some(offset_sq + dr * dr)
+    }
+
+    fn measure(footprint: &Footprint, indices: &[usize]) -> Option<Self> {
+        let samples = indices
             .iter()
             .copied()
             .filter(|&i| footprint.weights[i] <= -1.0)
@@ -337,7 +403,7 @@ impl Ring {
         // Measure thickness around each sector's own mean radius. A tilted
         // oval is thin in each direction, but two loops at different radii
         // occupy a wide band even if their shared center is empty.
-        let mut sectors = [(0.0, 0.0); 24];
+        let mut sectors = [(0.0, 0.0); SECTORS];
         let mut sum = 0.0;
         let mut squares = 0.0;
         for (x, y, weight) in samples {
@@ -361,6 +427,7 @@ impl Ring {
             }
         }
         Some(Self {
+            center,
             radius,
             thickness: (squares / total).max(0.0).sqrt(),
             coverage: minimum * sectors.len() as f32 / total,
@@ -388,7 +455,7 @@ mod tests {
 
     #[test]
     fn detached_streak_does_not_block_collapse() {
-        let mut shift = RingShift::default();
+        let mut shift = RingShift::new(90);
         let with_streak = |radius| {
             let mut trail = rings(&[radius]);
             for y in 100..130 {
@@ -444,7 +511,7 @@ mod tests {
 
     #[test]
     fn a_competing_patch_blocks_the_hold_even_if_the_largest_loop_is_complete() {
-        let mut shift = RingShift::default();
+        let mut shift = RingShift::new(90);
         let mut trail = rings(&[55.0]);
         for y in 100..130 {
             for x in 200..230 {
@@ -457,6 +524,100 @@ mod tests {
     }
 
     #[test]
+    fn zero_share_follows_a_minority_ring_through_collapse_and_reset() {
+        let with_patch = |radius| {
+            let mut trail = rings(&[radius]);
+            // More weighted trail than the loop, but no hole.
+            for y in 10..110 {
+                trail.current_mut()[y * 240 + 160..y * 240 + 230].fill(10.0);
+            }
+            trail
+        };
+        let large = with_patch(55.0);
+        let mut strict = RingShift::new(50);
+        strict.update(&large, HOLD_SECONDS + 0.1);
+        assert_eq!(strict.hue, 0.0);
+
+        let mut shift = RingShift::new(0);
+        let mut tint = RingTint::default();
+        for _ in 0..2 {
+            shift.update(&large, HOLD_SECONDS);
+            assert_eq!(shift.hue, 0.0);
+            shift.update(&large, 0.1);
+            assert!(shift.hue > 0.0);
+            tint.update(Some(&shift), 240, 160);
+            assert_eq!(tint.view(0.0).at(74 * 240 + 140), (shift.hue, 0.0));
+            assert_eq!(tint.view(0.0).at(74 * 240 + 200), (0.0, 0.0));
+
+            shift.update(&with_patch(25.0), 0.1);
+            shift.update(&with_patch(10.0), 0.1);
+            let expanded = with_patch(15.0);
+            shift.update(&expanded, BURST_RISE);
+            tint.update(Some(&shift), 240, 160);
+            assert_eq!(tint.view(0.0).at(74 * 240 + 100), (0.0, 1.0));
+            assert_eq!(tint.view(0.0).at(74 * 240 + 200), (0.0, 0.0));
+            shift.update(&expanded, BURST_COOL);
+            assert_eq!(shift.white_mix(), 0.0);
+        }
+    }
+
+    #[test]
+    fn zero_share_still_needs_one_continuous_stable_loop() {
+        let mut shift = RingShift::new(0);
+        let large = rings(&[55.0]);
+        let small = rings(&[38.0]);
+        let mut arcs = rings(&[55.0]);
+        for (i, value) in arcs.current_mut().iter_mut().enumerate() {
+            if (i % 240).abs_diff(85) < 20 {
+                *value = 0.0;
+            }
+        }
+        for trail in [&rings(&[]), &arcs, &rings(&[10.0])] {
+            shift.update(trail, HOLD_SECONDS + 0.5);
+            assert_eq!(shift.held, 0.0);
+        }
+        for trail in [&large, &small, &large, &small] {
+            shift.update(trail, 1.0);
+            assert_eq!(shift.hue, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_heavier_concentric_loop_does_not_steal_the_tint() {
+        let mut shift = RingShift::new(0);
+        shift.update(&rings(&[45.0]), HOLD_SECONDS + 0.1);
+        shift.update(&rings(&[43.0, 66.0]), 0.1);
+        let mut tint = RingTint::default();
+        tint.update(Some(&shift), 240, 160);
+        assert!(shift.hue > 0.0);
+        assert_eq!(tint.view(0.0).at(74 * 240 + 128), (shift.hue, 0.0));
+        assert_eq!(tint.view(0.0).at(74 * 240 + 151), (0.0, 0.0));
+    }
+
+    #[test]
+    fn ring_share_includes_the_exact_boundary() {
+        // The same amount of trail in each disconnected ring.
+        let mut trail = rings(&[38.0]);
+        for row in trail.current_mut().chunks_exact_mut(240) {
+            row.copy_within(42..128, 148);
+        }
+        for (threshold, active) in [(50, true), (51, false)] {
+            let mut shift = RingShift::new(threshold);
+            shift.update(&trail, HOLD_SECONDS + 0.1);
+            assert_eq!(shift.hue > 0.0, active);
+        }
+        let mut full = RingShift::new(100);
+        let mut single = rings(&[55.0]);
+        for (i, value) in single.current_mut().iter_mut().enumerate() {
+            if *value > 0.0 {
+                *value = 3.2 + (i % 11) as f32 * 0.1;
+            }
+        }
+        full.update(&single, HOLD_SECONDS + 0.1);
+        assert!(full.hue > 0.0);
+    }
+
+    #[test]
     fn dim_arcs_connect_the_ring_without_changing_its_radius() {
         let mut trail = rings(&[55.0]);
         for (i, value) in trail.current_mut().iter_mut().enumerate() {
@@ -464,7 +625,7 @@ mod tests {
                 *value = value.min(0.4);
             }
         }
-        let mut shift = RingShift::default();
+        let mut shift = RingShift::new(90);
         shift.update(&trail, HOLD_SECONDS + 0.5);
         assert!(shift.hue > 0.0);
         assert!((shift.smallest_radius.unwrap() - 55.0).abs() < 0.5);
@@ -472,7 +633,7 @@ mod tests {
 
     #[test]
     fn waits_for_one_persistent_ring_and_rearms_after_expansion() {
-        let mut shift = RingShift::default();
+        let mut shift = RingShift::new(90);
         let double = rings(&[40.0, 66.0]);
         let large = rings(&[55.0]);
         let contracting = rings(&[27.0]);
@@ -525,7 +686,7 @@ mod tests {
 
     #[test]
     fn broken_ring_aborts_only_after_a_sustained_gap() {
-        let mut shift = RingShift::default();
+        let mut shift = RingShift::new(90);
         let mut trail = rings(&[60.0]);
         shift.update(&trail, HOLD_SECONDS);
         shift.update(&trail, 0.1);

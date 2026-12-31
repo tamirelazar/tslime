@@ -215,6 +215,40 @@ white as it bursts, then the jets cool back to Warm over one simulation
 second. Small detached trails stay warm throughout. Press `o` to take manual
 control or use `--palette-shift 0` to keep the colors fixed.
 
+Use `--bigbang-ring-share PERCENT` to set how much of the visible trail a ring
+must contain before its colors can shift. The default is 90%. The detector
+weights samples by brightness and caps bright spots so they cannot dominate.
+
+```sh
+tslime --live --preset bigbang --bigbang-ring-share 60
+tslime --live --preset bigbang --bigbang-ring-share 0
+```
+
+Values from 0 to 100 are inclusive. At 0%, any broad, stable ring can qualify,
+even beside a heavier patch. The 1.5-second hold still applies. If several
+loops qualify, the heaviest one gets the effect and the others stay warm.
+During contraction, the minimum drops by 20 percentage points, down to zero.
+This setting only changes the color cue. It leaves the simulation and random
+seed selection alone.
+
+For smooth color within each Braille character, try the experimental
+`--kitty-dots` flag in Rex or another terminal with Kitty graphics support.
+
+```sh
+tslime --live --preset bigbang --colors true --color-aa strong --kitty-dots
+```
+
+The renderer keeps the lit dots and uses Oklab interpolation to color each
+one separately. It draws square dots, so the spacing may differ from the
+terminal font. The simulation grid, random seeds and ring selection stay
+unchanged. Sending images uses extra CPU and terminal bandwidth.
+
+The flag applies to interactive truecolor Braille on Unix. If the terminal
+doesn't confirm support at startup, tSlime keeps the regular text renderer.
+Omit the flag to use text alone. Press `"` to cycle color AA independently.
+The optional `--color-aa noise` mode uses a fixed pattern to blend brightness
+between adjacent cells and leaves dot positions intact.
+
 ## Experimental Features 
 
 Most features aren't ready for the default experience. Each has a tracking issue describing current state (I hope) - which, in some cases, explains what's needed to make it work. 

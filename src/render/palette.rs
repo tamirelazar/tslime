@@ -402,6 +402,10 @@ pub fn oklch_to_srgb(l: f32, c: f32, h_deg: f32) -> RgbColor {
     let a = c * h_rad.cos();
     let b = c * h_rad.sin();
 
+    oklab_to_srgb([l, a, b])
+}
+
+pub(crate) fn oklab_to_srgb([l, a, b]: [f32; 3]) -> RgbColor {
     // Step 2: OKLab → LMS (cube roots of cone responses)
     // Coefficients from Björn Ottosson, "A perceptual color space for image
     // processing" (2020), https://bottosson.github.io/posts/oklab/
@@ -436,10 +440,7 @@ pub fn oklch_to_srgb(l: f32, c: f32, h_deg: f32) -> RgbColor {
     }
 }
 
-/// Converts sRGB `RgbColor` to OKLch perceptual color space.
-///
-/// Performs the full gamma-sRGB → linear-sRGB → LMS → OKLab → OKLch chain.
-pub fn srgb_to_oklch(rgb: RgbColor) -> OklchColor {
+pub(crate) fn srgb_to_oklab(rgb: RgbColor) -> [f32; 3] {
     // Step 1: gamma-corrected sRGB → linear sRGB
     let inv_gamma = |x: f32| -> f32 {
         if x <= 0.04045 {
@@ -467,6 +468,14 @@ pub fn srgb_to_oklch(rgb: RgbColor) -> OklchColor {
     let lab_a = 1.977_998_5 * l_ - 2.428_592_2 * m_ + 0.450_593_7 * s_;
     let lab_b = 0.025_904_037 * l_ + 0.782_771_77 * m_ - 0.808_675_77 * s_;
 
+    [lab_l, lab_a, lab_b]
+}
+
+/// Converts sRGB `RgbColor` to OKLch perceptual color space.
+///
+/// Performs the full gamma-sRGB → linear-sRGB → LMS → OKLab → OKLch chain.
+pub fn srgb_to_oklch(rgb: RgbColor) -> OklchColor {
+    let [lab_l, lab_a, lab_b] = srgb_to_oklab(rgb);
     // Step 5: OKLab → OKLch
     let c = (lab_a * lab_a + lab_b * lab_b).sqrt();
     // When chroma is effectively zero, hue is "powerless" (undefined).

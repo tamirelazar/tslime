@@ -174,7 +174,7 @@ pub(crate) fn apply_render_config(
     // reset all re-resolve it here, deliberately overriding runtime key-cycling.
     // Buckets via the single source of truth shared with the dirty projection.
     rs.palette_shift_speed = crate::terminal::state::palette_shift_speed_of(r.hue_shift);
-    rs.ring_shift = r.ring_shift.then(RingShift::default);
+    rs.ring_shift = r.ring_share_percent.map(RingShift::new);
     rs.bigbang_step_fraction = 0.0;
 
     // Adaptive-brightness baseline (the runner rebuilds AdaptiveBrightness from this
@@ -1086,7 +1086,7 @@ pub fn capture_frames_mode(
         cells: Vec::new(),
     };
 
-    let mut shift = render.ring_shift.then(RingShift::default);
+    let mut shift = render.ring_share_percent.map(RingShift::new);
     let mut tint = RingTint::default();
     for frame_idx in 0..args.frame_count {
         advance_export(sim, args.frame_skip, &mut shift);
@@ -1333,7 +1333,7 @@ pub fn export_gif_mode(
         cells: Vec::new(),
     };
 
-    let mut shift = render.ring_shift.then(RingShift::default);
+    let mut shift = render.ring_share_percent.map(RingShift::new);
     let mut tint = RingTint::default();
     for frame_idx in 0..args.export_frames {
         advance_export(sim, frame_skip, &mut shift);
@@ -1518,7 +1518,7 @@ pub fn export_webm_mode(
         cells: Vec::new(),
     };
 
-    let mut shift = render.ring_shift.then(RingShift::default);
+    let mut shift = render.ring_share_percent.map(RingShift::new);
     let mut tint = RingTint::default();
     for frame_idx in 0..args.export_frames {
         advance_export(sim, frame_skip, &mut shift);
@@ -2074,7 +2074,7 @@ mod tests {
     fn bigbang_applies_cleanly_and_saves_automatic_or_manual_shift() {
         let (mut rs, mut renderer, mut sim, mut timer, mut grid, mut window, mut ds, mut aux) =
             apply_doubles();
-        let args = Args::parse_from(["tslime", "--preset", "bigbang"]);
+        let args = Args::parse_from(["tslime", "--preset", "bigbang", "--bigbang-ring-share", "0"]);
         let ov = crate::profile_overrides::ProfileOverrides::from_args(&args).unwrap();
         apply_overrides(
             &ov,
@@ -2114,9 +2114,10 @@ mod tests {
             );
             saved.resolve().unwrap().render
         };
-        assert!(saved_render(&rs).ring_shift);
+        rs.reset_ring_cycle();
+        assert_eq!(saved_render(&rs).ring_share_percent, Some(0));
         rs.cycle_palette_shift_speed();
-        assert!(!saved_render(&rs).ring_shift);
+        assert_eq!(saved_render(&rs).ring_share_percent, None);
         assert!(rs.is_dirty(sim.config(), Palette::Warm, Charset::Braille));
         rs.cycle_palette_shift_speed();
         assert_eq!(saved_render(&rs).hue_shift, 5.0);

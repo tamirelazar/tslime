@@ -1601,6 +1601,15 @@ impl FrameBuffer {
     ///
     /// Optimizes output by only emitting color codes when they change.
     pub fn build_frame_string(&self, plain_output: bool, color_mode: ColorMode) -> String {
+        self.build_frame_with_graphics(plain_output, color_mode, "")
+    }
+
+    pub(super) fn build_frame_with_graphics(
+        &self,
+        plain_output: bool,
+        color_mode: ColorMode,
+        graphics: &str,
+    ) -> String {
         let mut output = String::new();
 
         if !plain_output {
@@ -1691,6 +1700,7 @@ impl FrameBuffer {
         }
 
         if !plain_output {
+            output.push_str(graphics);
             // End Synchronized Update (DECRST 2026): flush the buffered frame.
             output.push_str("\x1b[?2026l");
         }
@@ -4848,6 +4858,7 @@ mod tests {
 
         let off = build(AaStrength::Off);
         let strong = build(AaStrength::Strong);
+        let noise = build(AaStrength::Noise);
 
         // The center cell (index 4) has raw brightness 1.0 but with Strong AA its
         // blurred brightness is pulled toward its dim (0.3) neighbors; the resulting
@@ -4859,8 +4870,10 @@ mod tests {
             "AA must change center cell color when neighbors differ"
         );
 
+        assert_ne!(strong_fg, noise.cells[4].fg_color_rgb);
         // The glyph (shape) of every cell is identical regardless of AA.
         for i in 0..w * h {
+            assert_eq!(off.cells[i].char, noise.cells[i].char);
             assert_eq!(
                 off.cells[i].char, strong.cells[i].char,
                 "glyph must not change"

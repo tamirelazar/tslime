@@ -4113,12 +4113,14 @@ dependencies = [
 name = "tslime"
 version = "0.1.2"
 dependencies = [
+ "base64",
  "clap",
  "clap_complete",
  "cpal",
  "criterion",
  "crossterm",
  "enable-ansi-support",
+ "flate2",
  "gif",
  "iced",
  "iced_term",
@@ -4128,6 +4130,7 @@ dependencies = [
  "proptest",
  "rand 0.8.5",
  "rand_xoshiro",
+ "rustix 1.1.3",
  "serde",
  "serde_json",
  "signal-hook",

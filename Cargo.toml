@@ -28,13 +28,18 @@ members = ["tslime-wasm"]
 default = ["terminal"]
 # gui is opt-in: cargo build --features gui
 gui = ["dep:iced", "dep:iced_term"]
-terminal = ["dep:crossterm", "dep:signal-hook", "dep:memory-stats", "dep:thiserror", "dep:tui-input"]
+terminal = ["dep:crossterm", "dep:signal-hook", "dep:memory-stats", "dep:thiserror", "dep:tui-input", "dep:base64", "dep:flate2", "dep:rustix"]
 # audio (choir mode) opt-in: cargo build --features audio
 audio = ["dep:cpal"]
 # multi-species is experimental: cargo build --features multi-species
 multi-species = []
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["event"], optional = true }
+
 [dependencies]
+base64 = { version = "0.22", optional = true }
+flate2 = { version = "1", optional = true }
 crossterm = { version = "0.27", optional = true }
 # tui-input as a pure state machine (InputRequest API), default-features=false to
 # drop its event backend → no crossterm coupling. Drives the config-save text field.
@@ -91,3 +96,14 @@ codegen-units = 1
 strip = true
 panic = "abort"
 opt-level = "z"
+
+# Keep the size-oriented release profile for the app. The dot renderer
+# compresses an RGBA image every frame, so optimize its codecs for speed.
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+[profile.release.package.adler2]
+opt-level = 3
+
+[profile.release.package.base64]
+opt-level = 3
